@@ -255,3 +255,48 @@ def test_serve_refuses_non_pipe_stdin(tmp_path) -> None:
         res = subprocess.run([sys.executable, "-m", "mcunc", "--access-mode", "guest", "serve"], stdin=fh,
                              capture_output=True, cwd=str(SRC), timeout=60)
     assert res.returncode == 64
+
+
+@pytest.mark.req("SRS-IF-03")
+def test_serve_with_process_pool_survives_runs(tmp_path) -> None:
+    """Ядро в режимі serve з пулом процесів (як у GUI): два запуски поспіль, ядро не завершується."""
+    log = tmp_path / "engine.jsonl"
+    proc = subprocess.Popen([sys.executable, "-m", "mcunc", "--access-mode", "guest", "--max-workers", "2",
+                             "--log-file", str(log), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, cwd=str(SRC))
+    assert proc.stdin is not None and proc.stdout is not None
+    ids = itertools.count(1)
+
+    def call(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        rid = next(ids)
+        proc.stdin.write((json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n")
+                         .encode())
+        proc.stdin.flush()
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+                log_text = log.read_text(encoding="utf-8") if log.exists() else ""
+                pytest.fail(f"engine exited (code {proc.poll()})\nstderr:\n{err}\nlog:\n{log_text}")
+            msg = json.loads(line)
+            if msg.get("id") == rid:
+                return msg
+
+    try:
+        cfg = example_config()
+        exp = call("CreateExperiment", {"experiment": cfg["experiment"]})["result"]
+        run_cfg = dict(cfg["run"], workers=2, nMax=10_000, chunkSize=2_500)
+        run_cfg.pop("adaptive")
+        for _ in range(2):
+            run = call("CreateRun", {"parent": exp["name"], "run": run_cfg})["result"]
+            deadline = time.monotonic() + 120
+            status = run["status"]
+            while status not in ("RUN_STATUS_SUCCEEDED", "RUN_STATUS_FAILED", "RUN_STATUS_CANCELLED"):
+                assert time.monotonic() < deadline
+                time.sleep(0.2)
+                status = call("GetRun", {"name": run["name"]})["result"]["status"]
+            assert status == "RUN_STATUS_SUCCEEDED"
+        assert proc.poll() is None
+    finally:
+        proc.stdin.close()
+        proc.wait(60)

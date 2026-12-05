@@ -204,38 +204,56 @@ class RpcServer:
                         if sub in self._subs:
                             self._subs.remove(sub)
 
+    def _read_frame(self, stdin: IO[bytes]) -> bytes | None:
+        """Наступний кадр; None — кінець потоку. Завеликий кадр відкидається з помилкою −32600."""
+        logger = self._engine.ctx.logger
+        while True:
+            try:
+                line = stdin.readline(MAX_FRAME + 1)
+            except (OSError, ValueError) as exc:
+                logger.error("RPC_STDIN_ERROR", exception=f"{type(exc).__name__}: {exc}")
+                raise
+            if not line:
+                logger.info("RPC_STDIN_EOF")
+                return None
+            if len(line) > MAX_FRAME and not line.endswith(b"\n"):
+                while True:  # відкидаємо решту завеликого кадру
+                    rest = stdin.readline(MAX_FRAME)
+                    if not rest or rest.endswith(b"\n"):
+                        break
+                self.send(_error(None, -32600, "Invalid Request: frame exceeds 16 MiB", "MESSAGE_TOO_LARGE"))
+                continue
+            if line.strip():
+                return line.rstrip(b"\r\n")
+
+    def _enqueue(self, line: bytes) -> None:
+        req = self.preprocess(line)
+        if req is None:
+            return
+        if "error" in req:
+            self.send(req)
+            return
+        try:
+            self._requests.put_nowait(req)
+        except queue.Full:
+            err = McuncError(StatusCode.RESOURCE_EXHAUSTED, "TOO_MANY_PENDING_REQUESTS",
+                             "more than 32 pending requests", retry_delay_s=1.0)
+            if not req["notify"]:
+                self.send({"jsonrpc": "2.0", "id": req["id"], "error": self._engine.errors.rpc_error(err)})
+
     def serve(self, stdin: IO[bytes]) -> None:
+        # Пул робочих процесів створюється до початку читання stdin (ADR-001, рішення 6: один пул
+        # на сеанс), щоб породження процесів не збігалося з блокувальним читанням каналу
+        warm_up = getattr(self._engine.ctx.executor, "warm_up", None)
+        if callable(warm_up):
+            warm_up()
         commands = threading.Thread(target=self._command_loop, name="rpc-commands", daemon=True)
         notifier = threading.Thread(target=self._notify_loop, name="rpc-notify", daemon=True)
         commands.start()
         notifier.start()
         try:
-            while True:
-                line = stdin.readline(MAX_FRAME + 1)
-                if not line:
-                    break
-                if len(line) > MAX_FRAME and not line.endswith(b"\n"):
-                    while True:  # відкидаємо решту завеликого кадру
-                        rest = stdin.readline(MAX_FRAME)
-                        if not rest or rest.endswith(b"\n"):
-                            break
-                    self.send(_error(None, -32600, "Invalid Request: frame exceeds 16 MiB", "MESSAGE_TOO_LARGE"))
-                    continue
-                if not line.strip():
-                    continue
-                req = self.preprocess(line.rstrip(b"\r\n"))
-                if req is None:
-                    continue
-                if "error" in req:
-                    self.send(req)
-                    continue
-                try:
-                    self._requests.put_nowait(req)
-                except queue.Full:
-                    err = McuncError(StatusCode.RESOURCE_EXHAUSTED, "TOO_MANY_PENDING_REQUESTS",
-                                     "more than 32 pending requests", retry_delay_s=1.0)
-                    if not req["notify"]:
-                        self.send({"jsonrpc": "2.0", "id": req["id"], "error": self._engine.errors.rpc_error(err)})
+            while (line := self._read_frame(stdin)) is not None:
+                self._enqueue(line)
         finally:
             self._requests.put(None)
             commands.join(30)
