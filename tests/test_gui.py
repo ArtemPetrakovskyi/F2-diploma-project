@@ -215,5 +215,6 @@ def test_engine_crash_is_restarted(qtbot: Any, window: MainWindow) -> None:
     """EF-02E: аварійне завершення ядра → повідомлення і автоматичний перезапуск."""
     window.ctx.info = {}
     window.client._proc.kill()
+    wait(qtbot, window, lambda: not window.run_page.start_btn.isEnabled(), 10_000)  # заблоковано до GetEngineInfo
     wait(qtbot, window, lambda: window.ctx.info, 60_000)
-    assert window.client.running
+    assert window.client.running and window.run_page.start_btn.isEnabled()

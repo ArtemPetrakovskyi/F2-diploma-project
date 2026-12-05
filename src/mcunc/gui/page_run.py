@@ -154,6 +154,7 @@ class RunPage(QWidget):
         self.start_btn = QPushButton("Запустити")
         self.start_btn.setObjectName("Primary")
         self.start_btn.clicked.connect(self.start)
+        self.start_btn.setEnabled(False)  # до відповіді GetEngineInfo
         self.cancel_btn = QPushButton("Скасувати")
         self.cancel_btn.setObjectName("Danger")
         self.cancel_btn.setEnabled(False)
@@ -212,6 +213,7 @@ class RunPage(QWidget):
         max_workers = int(info.get("maxWorkers", 1))
         self.workers.setMaximum(max_workers)
         self.workers.setValue(max_workers)
+        self.start_btn.setEnabled(not self.cancel_btn.isEnabled())  # EF-02E: доступно після GetEngineInfo
 
     def _on_kind(self, idx: int) -> None:
         hints = [

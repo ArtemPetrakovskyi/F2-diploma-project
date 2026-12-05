@@ -279,7 +279,7 @@ class MainWindow(QMainWindow):
         """EF-02E: аварія ядра — повідомлення і автоматичний перезапуск."""
         self._restarts += 1
         self.mode_badge.show_status("Ядро перезапускається…", "danger")
-        self.run_page.start_btn.setEnabled(True)
+        self.run_page.start_btn.setEnabled(False)  # до відповіді GetEngineInfo нового ядра (EF-02E)
         self.run_page.cancel_btn.setEnabled(False)
         if self._restarts > MAX_RESTARTS:
             if self.ctx.headless:
@@ -305,6 +305,7 @@ class MainWindow(QMainWindow):
             self.ctx.read_model.close()
             self.ctx.read_model = None
         self.mode_badge.show_status("Перезапуск ядра…", "accent")
+        self.run_page.start_btn.setEnabled(False)
         self.client.restart(mode, profile, plugins)
 
     def reproduce(self, name: str) -> None:

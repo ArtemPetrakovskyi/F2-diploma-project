@@ -70,8 +70,9 @@ def test_sobol_ishigami_n_2_15() -> None:
     assert design.total_rows == n * 5 == sensitivity.sobol_budget(15, 3)
     f = model.evaluate(design.rows(0, design.total_rows), SETTINGS).values[Quantity.RANGE]
     s1, st, ci1, _ = sensitivity.sobol_indices(f, n, 3, resamples=200, rng=np.random.default_rng(0))
-    assert np.max(np.abs(s1 - s1_exact)) <= 0.03
-    assert np.max(np.abs(st - st_exact)) <= 0.03
+    err = max(float(np.max(np.abs(s1 - s1_exact))), float(np.max(np.abs(st - st_exact))))
+    print(f"ACC-04: max |S - S_exact| = {err:.2e} (S1 and ST, n = 2^15)")
+    assert err <= 0.03
     assert ci1 is not None and np.all(ci1[0] <= s1 + 1e-12) and np.all(s1 <= ci1[1] + 1e-12)
 
 
