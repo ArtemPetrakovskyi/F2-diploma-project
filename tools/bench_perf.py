@@ -113,18 +113,23 @@ def perf01(repeats: int, workers: int, chunk: int) -> dict:
         engine.close()
 
 
-def perf02(n: int, chunk: int) -> dict:
-    out = {}
-    for p in (1, 2):
-        engine = build_engine(EngineConfig(access_mode=AccessMode.GUEST, max_workers=2))
-        try:
-            engine.ctx.executor.configure(p)
-            engine.ctx.executor.warm_up()  # type: ignore[attr-defined]
-            out[p] = min(run_once(engine, mc_run(n, chunk, p))[0] for _ in range(2))
-        finally:
-            engine.close()
-    return {"requirement": "SRS-NFR-PERF-02", "n": n, "chunk_size": chunk, "t_p1_s": round(out[1], 2),
-            "t_p2_s": round(out[2], 2), "speedup": round(out[1] / out[2], 3), "target": 1.8}
+def perf02(n: int, chunk: int, repeats: int = 5) -> dict:
+    """Прискорення P = 2 відносно P = 1: прогони чергуються (P1, P2, P1, …), щоб дрейф навантаження
+    віртуальної машини впливав на обидві серії однаково; прискорення — відношення медіан."""
+    times: dict[int, list[float]] = {1: [], 2: []}
+    engine = build_engine(EngineConfig(access_mode=AccessMode.GUEST, max_workers=2))
+    try:
+        for _ in range(repeats):
+            for p in (1, 2):
+                engine.ctx.executor.configure(p)
+                engine.ctx.executor.warm_up()  # type: ignore[attr-defined]
+                times[p].append(run_once(engine, mc_run(n, chunk, p))[0])
+    finally:
+        engine.close()
+    t1, t2 = statistics.median(times[1]), statistics.median(times[2])
+    return {"requirement": "SRS-NFR-PERF-02", "n": n, "chunk_size": chunk, "repeats": repeats,
+            "t_p1_s": [round(t, 2) for t in times[1]], "t_p2_s": [round(t, 2) for t in times[2]],
+            "median_p1_s": round(t1, 2), "median_p2_s": round(t2, 2), "speedup": round(t1 / t2, 3), "target": 1.8}
 
 
 def perf03(workers: int) -> dict:
@@ -172,6 +177,8 @@ def verdict(results: dict[str, Any]) -> bool:
         ok &= results["perf01"]["p95_s"] <= 60.0 and results["perf01"]["peak_rss_mib"] <= 1024
     if "perf03" in results:
         ok &= results["perf03"]["time_s"] <= 60.0
+    if "perf02" in results:
+        ok &= results["perf02"]["speedup"] >= 1.8
     return ok
 
 
