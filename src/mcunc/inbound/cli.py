@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -207,8 +208,26 @@ def _cmd_plugin(engine: Engine | None, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def hang_trace(kind: str) -> None:
+    """Діагностика зависань: MCUNC_TRACE_HANG=<с> — через стільки секунд стеки всіх потоків процесу
+    записуються у logs/hang-<kind>-<pid>.txt (faulthandler; використовує димовий тест збірки)."""
+    seconds = os.environ.get("MCUNC_TRACE_HANG")
+    if not seconds:
+        return
+    import faulthandler
+
+    from mcunc.bootstrap.composition import data_home
+
+    folder = data_home() / "logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    trace = open(folder / f"hang-{kind}-{os.getpid()}.txt", "w", encoding="utf-8")  # noqa: SIM115 - до виходу
+    faulthandler.dump_traceback_later(float(seconds), repeat=False, file=trace)
+
+
 def _cmd_serve(engine: Engine) -> int:
     from mcunc.inbound.rpc_server import PollingPipeReader, RpcServer
+
+    hang_trace("engine")
 
     out = sys.stdout.buffer
 

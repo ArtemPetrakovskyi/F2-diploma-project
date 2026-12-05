@@ -52,10 +52,25 @@ def init_worker(plugin_dir: str | None, parent_pid: int | None = None) -> None:
     """Ініціалізатор ProcessPoolExecutor."""
     global _REGISTRY
     _bind_to_parent(parent_pid)
+    _hang_trace()
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     registry = PluginRegistry.with_builtins()
     load_plugins(Path(plugin_dir) if plugin_dir else None, registry)
     _REGISTRY = registry
+
+
+def _hang_trace() -> None:
+    """MCUNC_TRACE_HANG=<с>: стеки потоків робочого процесу у файл (діагностика димового тесту)."""
+    seconds = os.environ.get("MCUNC_TRACE_HANG")
+    home = os.environ.get("MCUNC_HOME")
+    if not seconds or not home:
+        return
+    import faulthandler
+
+    folder = Path(home) / "logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    trace = open(folder / f"hang-worker-{os.getpid()}.txt", "w", encoding="utf-8")  # noqa: SIM115 - до виходу
+    faulthandler.dump_traceback_later(float(seconds), repeat=False, file=trace)
 
 
 def registry() -> PluginRegistry:

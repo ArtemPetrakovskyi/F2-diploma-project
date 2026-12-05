@@ -298,6 +298,8 @@ class RpcServer:
         warm_up = getattr(self._engine.ctx.executor, "warm_up", None)
         if callable(warm_up):
             warm_up()
+        pids: list[int] = getattr(self._engine.ctx.executor, "worker_pids", lambda: [])()
+        self._engine.ctx.logger.info("RPC_SERVING", workers=len(pids))
         commands = threading.Thread(target=self._command_loop, name="rpc-commands", daemon=True)
         notifier = threading.Thread(target=self._notify_loop, name="rpc-notify", daemon=True)
         commands.start()

@@ -26,17 +26,47 @@ def kill_tree(pid: int) -> None:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, check=False)
 
 
+def dump_logs(home: Path) -> None:
+    logs = home / "logs"
+    for path in sorted(logs.glob("*")) if logs.exists() else []:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        print(f"--- {path.name} ({len(lines)} lines)", "\n".join(lines[-60:]), sep="\n", flush=True)
+
+
+def serve_roundtrip(cmd: list[str], env: dict[str, str], home: Path, label: str) -> bool:
+    """Запит GetEngineInfo у режимі serve; відповідь має прийти за 60 с (пул створюється до читання stdin)."""
+    print("$", " ".join(cmd), flush=True)
+    proc = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    request = b'{"jsonrpc": "2.0", "id": 1, "method": "GetEngineInfo", "params": {}}\n'
+    try:
+        out, err = proc.communicate(request, timeout=60)
+        ok = b'"engineVersion"' in out
+    except subprocess.TimeoutExpired:
+        kill_tree(proc.pid)
+        out, err = proc.communicate()
+        ok = False
+    print(f"serve {label}: ok={ok} exit={proc.returncode}", out[:200], err[-2000:], flush=True)
+    if not ok:
+        dump_logs(home)
+    return ok
+
+
 def main() -> int:
     dist = Path(sys.argv[1]).resolve()
     gui = dist / ("MCUncertainty.exe" if sys.platform == "win32" else "MCUncertainty")
     home = Path(tempfile.mkdtemp(prefix="mcunc-smoke-"))
-    env = dict(os.environ, MCUNC_HOME=str(home), QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, MCUNC_HOME=str(home), QT_QPA_PLATFORM="offscreen", MCUNC_TRACE_HANG="40")
     # 1. Виконуваний файл GUI у ролі ядра (--engine): так його запускає GUI через QProcess
     info = run([str(gui), "--engine", "--access-mode", "guest", "info"], 120, env)
     print("engine info exit", info.returncode, info.stdout[:300], info.stderr[-2000:], flush=True)
     if info.returncode != 0 or '"engineVersion"' not in info.stdout:
         return 1
-    # 2. Повний сценарій GUI: ядро дочірнім процесом, запуск Монте-Карло, сторінка результатів
+    # 2. Ядро в режимі serve (так його запускає GUI): GetEngineInfo через pipe stdin/stdout
+    if not serve_roundtrip([str(gui), "--engine", "--access-mode", "guest", "serve"], env, home, "gui-exe"):
+        return 1
+    cli = dist / ("mcunc.exe" if sys.platform == "win32" else "mcunc")
+    serve_roundtrip([str(cli), "--access-mode", "guest", "serve"], env, home, "cli-exe")
+    # 3. Повний сценарій GUI: ядро дочірнім процесом, запуск Монте-Карло, сторінка результатів
     report = home / "smoke.json"
     proc = subprocess.Popen([str(gui), "--smoke-test", str(report)], env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -47,9 +77,7 @@ def main() -> int:
         code = -1
     print("gui exit", code, flush=True)
     print(report.read_text(encoding="utf-8") if report.exists() else "no report", flush=True)
-    log = home / "logs" / "mcunc.jsonl"
-    if log.exists():
-        print("\n".join(log.read_text(encoding="utf-8").splitlines()[-40:]), flush=True)
+    dump_logs(home)
     ok = report.exists() and json.loads(report.read_text(encoding="utf-8")).get("ok") is True
     return 0 if code == 0 and ok else 1
 

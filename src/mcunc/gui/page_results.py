@@ -54,12 +54,23 @@ def table(headers: list[str]) -> QTableWidget:
     return t
 
 
+def _numeric(text: str) -> bool:
+    if text.startswith("["):  # інтервал [a; b]
+        return True
+    try:
+        float(text.replace("\u202f", "").replace(" ", "").replace("%", "").replace("—", "nan"))
+    except ValueError:
+        return False
+    return True
+
+
 def fill(t: QTableWidget, rows: list[list[str]]) -> None:
+    """Заповнення таблиці: числа вирівнюються праворуч, текст — ліворуч."""
     t.setRowCount(len(rows))
     for r, row in enumerate(rows):
         for c, text in enumerate(row):
             item = QTableWidgetItem(text)
-            if c > 0:
+            if c > 0 and _numeric(text):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             t.setItem(r, c, item)
 

@@ -34,6 +34,7 @@ from mcunc.gui.widgets import (
     Banner,
     Card,
     KpiCard,
+    SciSpin,
     Segmented,
     dspin,
     page_container,
@@ -117,7 +118,7 @@ class RunPage(QWidget):
         self.target = QComboBox()
         for q, _, name, unit in QUANTITIES:
             self.target.addItem(f"{name}, {unit}", q)
-        self.eps = dspin(1e-9, 1e9, 1.0, 6, 0.1)
+        self.eps = SciSpin(1e-9, 1e9, 1.0)
         af.addRow(self.adaptive)
         af.addRow("Величина", self.target)
         af.addRow("Поріг ε", self.eps)
