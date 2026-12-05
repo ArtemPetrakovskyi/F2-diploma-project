@@ -232,7 +232,21 @@ def _dispatch(engine: Engine, args: argparse.Namespace) -> int:
     return handlers[args.command](engine, args)
 
 
+def utf8_stdio() -> None:
+    """JSON (RFC 8259) і повідомлення CLI — завжди UTF-8.
+
+    У Windows stdout, перенаправлений у pipe, інакше має кодування локалі (cp1252 / cp1251), і кирилиця
+    в описах входів моделі завершувала ``mcunc info`` помилкою UnicodeEncodeError (зокрема у збірці
+    PyInstaller, де змінна PYTHONUTF8 не діє). Консоль Windows виводить UTF-8 через WriteConsoleW.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     if args.command == "plugin" and args.plugin_command == "trust":
         return _cmd_plugin(None, args)

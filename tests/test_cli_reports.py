@@ -161,3 +161,14 @@ def test_example_file_is_valid_protojson() -> None:
 
     json_format.ParseDict(data["experiment"], pb.Experiment())
     json_format.ParseDict(data["run"], pb.Run())
+
+
+@pytest.mark.req("SRS-NFR-PORT-01")
+def test_cli_output_is_utf8_with_legacy_pipe_encoding(tmp_path: Path) -> None:
+    """Регресія Windows: stdout у pipe з кодуванням локалі (cp1252) — вивід усе одно UTF-8."""
+    env = dict(os.environ, MCUNC_HOME=str(tmp_path / "home"), PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    cmd = [sys.executable, "-m", "mcunc", "--access-mode", "guest", "info"]
+    res = subprocess.run(cmd, capture_output=True, cwd=str(SRC), env=env, timeout=120, check=False)
+    assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+    info = json.loads(res.stdout.decode("utf-8"))
+    assert any("Початкова швидкість" in q["description"] for m in info["models"] for q in m["inputs"])
