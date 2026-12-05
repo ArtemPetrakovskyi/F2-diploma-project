@@ -20,6 +20,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from mcunc.bootstrap.winacl import broad_write_grants
 from mcunc.domain.errors import PluginError
 from mcunc.domain.registry import PluginRegistry
 
@@ -52,7 +53,11 @@ def sha256_hex(data: bytes) -> str:
 
 def _check_not_writable_by_others(path: Path) -> None:
     if os.name != "posix":
-        return  # Windows: перевірка ACL виконується засобами ОС (2.4.2, п. 4); див. README
+        grants = broad_write_grants(str(path))
+        if grants:
+            raise PluginError(path.name, "PLUGIN_DIR_INSECURE",
+                              f"'{path}' must not be writable by {', '.join(sorted(set(grants)))} (DACL)")
+        return
     st = path.stat()
     if st.st_uid != os.getuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise PluginError(path.name, "PLUGIN_DIR_INSECURE",
@@ -104,25 +109,26 @@ def load_plugins(plugin_dir: Path | None, registry: PluginRegistry) -> PluginLoa
         return report
     allow = read_allow_list(allow_path)
     for path in sorted(plugin_dir.glob("*.py")):
-        name = path.stem
-        data = path.read_bytes()
-        digest = sha256_hex(data)
-        if digest not in allow:
-            report.rejected.append(PluginError(path.name, "PLUGIN_NOT_ALLOWED",
-                                               f"sha256 {digest} is not in {ALLOW_LIST_NAME}"))
-            continue
         try:
-            module = _exec_module(name, data, path)
-            objects = getattr(module, "MCUNC_PLUGINS", None)
-            if not isinstance(objects, list | tuple) or not objects:
-                raise PluginError(path.name, "PLUGIN_INTERFACE_MISSING",
-                                  "missing attribute 'MCUNC_PLUGINS' (non-empty list)")
-            for obj in objects:
-                registry.register(obj, digest, path.name)
-            report.loaded.append((path.name, digest))
+            report.loaded.append(_load_one(path, allow, registry))
         except PluginError as exc:
             report.rejected.append(exc if exc.plugin == path.name else PluginError(path.name, exc.reason, exc.detail))
     return report
+
+
+def _load_one(path: Path, allow: dict[str, str], registry: PluginRegistry) -> tuple[str, str]:
+    """Один файл плагіна: SHA-256 з allow-list, виконання тих самих байтів, реєстрація MCUNC_PLUGINS."""
+    data = path.read_bytes()
+    digest = sha256_hex(data)
+    if digest not in allow:
+        raise PluginError(path.name, "PLUGIN_NOT_ALLOWED", f"sha256 {digest} is not in {ALLOW_LIST_NAME}")
+    module = _exec_module(path.stem, data, path)
+    objects = getattr(module, "MCUNC_PLUGINS", None)
+    if not isinstance(objects, list | tuple) or not objects:
+        raise PluginError(path.name, "PLUGIN_INTERFACE_MISSING", "missing attribute 'MCUNC_PLUGINS' (non-empty list)")
+    for obj in objects:
+        registry.register(obj, digest, path.name)
+    return path.name, digest
 
 
 def trust_plugin(plugin_file: Path) -> tuple[str, Path]:

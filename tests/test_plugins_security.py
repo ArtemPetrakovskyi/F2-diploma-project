@@ -76,6 +76,21 @@ def test_world_writable_plugin_dir_rejected(tmp_path: Path) -> None:
     assert report.rejected[0].reason == "PLUGIN_DIR_INSECURE" and not report.loaded
 
 
+@pytest.mark.req("SRS-NFR-SEC-04")
+def test_plugin_dir_writable_by_everyone_rejected_on_windows(tmp_path: Path) -> None:
+    if os.name != "nt":
+        pytest.skip("перевірка DACL Windows")
+    import subprocess
+
+    plugins = tmp_path / "plugins"
+    install_plugin(plugins, "lin", plugin_model_source("t_lin", LINEAR_BODY))
+    assert load_plugins(plugins, PluginRegistry.with_builtins()).loaded  # DACL профілю користувача — безпечний
+    subprocess.run(["icacls", str(plugins), "/grant", "*S-1-1-0:(M)"], check=True, capture_output=True)
+    report = load_plugins(plugins, PluginRegistry.with_builtins())
+    assert report.rejected[0].reason == "PLUGIN_DIR_INSECURE" and "Everyone" in report.rejected[0].detail
+    assert not report.loaded
+
+
 @pytest.mark.req("SRS-FUN-13")
 def test_plugin_missing_port_method_message(tmp_path: Path) -> None:
     source = plugin_model_source("t_broken", LINEAR_BODY).replace("def trajectories", "def not_trajectories")
