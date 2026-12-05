@@ -11,19 +11,27 @@
 - Розподіли: нормальний, рівномірний, трикутний, усічений нормальний, логнормальний, Вейбула, емпіричний; кореляції — гауссова копула.
 - Паралельний Монте-Карло (`ProcessPoolExecutor`, `spawn`) з адаптивним *N*, скасуванням, обробкою аварій; результат однаковий при *P* = 1, 2, 4.
 - Аналіз: статистики, квантилі, найкоротший інтервал охоплення, інтервали Стьюдента і bootstrap, еліпс розсіювання, тести нормальності, криві збіжності, індекси Соболя, SRC, one-at-a-time, валідація проти GUM.
-- SQLite (WAL, міграції), JSON-RPC 2.0 через stdio, CLI, звіти PDF / HTML / CSV, журнал JSON Lines, мінімальний GUI на PySide6.
+- SQLite (WAL, міграції), JSON-RPC 2.0 через stdio, CLI, звіти PDF / HTML / CSV, журнал JSON Lines.
+- Desktop GUI (PySide6): редактор експерименту з кореляційною матрицею, запуск із живим прогресом, результати (гістограма, еліпси розсіювання, збіжність, таблиці, MC проти GUM), tornado-діаграми чутливості, пучок траєкторій, історія, порівняння запусків, світла і темна теми.
 
-## Встановлення
+## Встановлення і запуск
 
-Потрібен Python 3.12+ (перевірено на 3.13).
+**Готова збірка для Windows 10/11 x64** (Python не потрібен): архів `MCUncertainty-windows-x64.zip` збирає CI (`ci.yml`, job `windows-app`, артефакт запуску). Розпакуйте й запустіть `MCUncertainty.exe`; поруч лежить консольний `mcunc.exe`.
+
+**З вихідного коду** (Python 3.13 x64, перевірено у Windows 11 і Ubuntu 24.04):
 
 ```bash
-python -m pip install --require-hashes -r requirements.lock   # залежності ядра (з хешами)
-python -m pip install --no-deps -e .                           # пакет mcunc
-python -m pip install "PySide6>=6.8"                           # для GUI
+python -m venv .venv
+.venv/bin/python -m pip install --require-hashes -r requirements-dev.lock   # Windows: .venv\Scripts\python
+.venv/bin/python -m pip install --no-deps -e .
+.venv/bin/python -m mcunc.gui.app                                           # GUI
 ```
 
-Для розробки: `python -m pip install --require-hashes -r requirements-dev.lock && python -m pip install --no-deps -e .`.
+Те саме одним кроком: `run_gui.bat` (Windows) або `./run_gui.sh` (Linux / macOS) — перший запуск створює `.venv`.
+
+У PyCharm: *File → Open* (каталог репозиторію) → *Settings → Project → Python Interpreter → Add Interpreter → Virtualenv* (Python 3.13) → у терміналі PyCharm виконати два рядки `pip install` вище → конфігурація запуску *Run → Edit Configurations → + Python*, *Module name* = `mcunc.gui.app`.
+
+Лише ядро без GUI: `python -m pip install --require-hashes -r requirements.lock && python -m pip install --no-deps -e .`.
 
 ## Швидкий старт
 
@@ -38,8 +46,8 @@ mcunc reproduce "$NAME"            # reproductionMatch: true — бітовий 
 mcunc validate "$NAME"             # таблиця u_GUM, u_MC, δ
 mcunc export "$NAME" --format pdf --out "$PWD"
 
-# Графічний інтерфейс (запускає ядро дочірнім процесом)
-mcunc-gui
+# Графічний інтерфейс (запускає ядро дочірнім процесом); --user — одразу в режимі «Користувач»
+mcunc-gui --user
 ```
 
 Коди завершення CLI: 0 — успіх; 2 — некоректні аргументи; 3 — запуск FAILED або CANCELLED; 4 — NOT_FOUND / FAILED_PRECONDITION / PERMISSION_DENIED; 70 — внутрішня помилка.

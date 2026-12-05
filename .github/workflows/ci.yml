@@ -96,3 +96,51 @@ jobs:
         with:
           name: sbom
           path: sbom.cdx.json
+
+  windows-app:
+    name: Windows application (PyInstaller onedir, smoke test)
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install (lock files with hashes)
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.lock
+          python -m pip install --require-hashes -r packaging/requirements-build.lock
+          python -m pip install --no-deps .
+      - name: Build MCUncertainty.exe and mcunc.exe
+        run: pyinstaller --noconfirm --clean packaging/mcunc.spec
+      - name: Smoke test CLI (process pool, P = 2)
+        shell: pwsh
+        run: |
+          $env:MCUNC_HOME = Join-Path $env:RUNNER_TEMP "mcunc-cli"
+          dist\MCUncertainty\mcunc.exe --access-mode guest run --experiment examples\m2_reference.json --n-max 20000 --workers 2 --quiet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test GUI (engine subprocess, Monte Carlo run, results page)
+        shell: pwsh
+        run: |
+          $env:MCUNC_HOME = Join-Path $env:RUNNER_TEMP "mcunc-gui"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $report = Join-Path $env:RUNNER_TEMP "smoke.json"
+          $p = Start-Process -FilePath dist\MCUncertainty\MCUncertainty.exe -ArgumentList "--smoke-test", $report -Wait -PassThru
+          Get-Content $report
+          exit $p.ExitCode
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item packaging\README_WINDOWS.txt dist\MCUncertainty\README.txt
+          New-Item -ItemType Directory dist\MCUncertainty\examples | Out-Null
+          Copy-Item examples\m2_reference.json dist\MCUncertainty\examples\
+          Compress-Archive -Path dist\MCUncertainty -DestinationPath MCUncertainty-windows-x64.zip -CompressionLevel Optimal
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MCUncertainty-windows-x64
+          path: MCUncertainty-windows-x64.zip
+          retention-days: 30
