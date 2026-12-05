@@ -1,6 +1,7 @@
 """SensitivityAnalyzer: індекси Соболя (план Saltelli), SRC, one-at-a-time (SRS-FUN-39…41).
 
 Індекси Соболя: оцінювач першого порядку Saltelli (2010) і повного порядку Jansen (1999) на
+центрованих значеннях виходу (інваріантність до зсуву f → f + c) і
 плані A, B, AB_i (рядки AB_i — рядки A зі стовпцем i з B). Матриці A і B будуються зі
 скрембльованої послідовності Соболя (scipy.stats.qmc) з незалежного потоку SeedManager.
 Оцінювання моделі виконує MonteCarloCoordinator (рядки плану розподіляються по чанках).
@@ -90,7 +91,13 @@ def sobol_indices(
 
     def estimate(sel: np.ndarray | slice) -> tuple[FloatArray, FloatArray]:
         a, b, ab = fa[sel], fb[sel], fab[:, sel]
-        var = float(np.var(np.concatenate([a, b]), ddof=1))
+        both = np.concatenate([a, b])
+        # Центрування не змінює математичне сподівання оцінювача (E[f_ABi − f_A] = 0), але прибирає
+        # доданок f̄·(f_ABi − f_A): для балістики f̄ ≫ σ_f (R ≈ 2.8 км при σ ≈ 64 м), і без центрування
+        # bootstrap-ДІ індексу першого порядку розширюється на порядки.
+        mu = float(np.mean(both))
+        a, b, ab = a - mu, b - mu, ab - mu
+        var = float(np.var(both, ddof=1))
         if var == 0.0:
             return np.zeros(d_r), np.zeros(d_r)
         first = np.mean(b * (ab - a), axis=1) / var

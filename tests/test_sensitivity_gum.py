@@ -75,6 +75,23 @@ def test_sobol_ishigami_n_2_15() -> None:
     assert ci1 is not None and np.all(ci1[0] <= s1 + 1e-12) and np.all(s1 <= ci1[1] + 1e-12)
 
 
+@pytest.mark.req("SRS-FUN-39")
+def test_sobol_indices_invariant_to_output_shift() -> None:
+    """Регресія: для виходу з f̄ ≫ σ_f (дальність ~2.8 км) ДІ індексів не повинні розширюватися."""
+    model = FunctionModel(ishigami, 3)
+    n = 2**10
+    design = sensitivity.make_sobol_design(model, uniform_inputs(3, -math.pi, math.pi), n,
+                                           aux_generator(3, AuxStream.SOBOL_DESIGN))
+    f = model.evaluate(design.rows(0, design.total_rows), SETTINGS).values[Quantity.RANGE]
+    base = sensitivity.sobol_indices(f, n, 3, resamples=200, rng=np.random.default_rng(5))
+    shifted = sensitivity.sobol_indices(f + 1e4, n, 3, resamples=200, rng=np.random.default_rng(5))
+    for x, y in zip(base, shifted, strict=True):
+        assert x is not None and y is not None
+        np.testing.assert_allclose(y, x, rtol=0, atol=1e-6)
+    ci1 = base[2]
+    assert ci1 is not None and float(np.max(ci1[1] - ci1[0])) < 0.5
+
+
 @pytest.mark.req("SRS-FUN-40")
 def test_src_linear_model_matches_analytic() -> None:
     inputs = [InputSpec(0, "x1", "1", None, DistributionSpec("NORMAL", (("MEAN", 1.0), ("STD", 0.5)))),
