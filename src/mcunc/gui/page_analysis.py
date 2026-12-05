@@ -315,7 +315,8 @@ class ComparePage(QWidget):
         if run.name in self.ctx.results:
             self.refresh()
         else:
-            self.ctx.client.call("GetRunResult", {"name": run.name}, lambda res, n=run.name: self._loaded(n, res),
+            name = run.name
+            self.ctx.client.call("GetRunResult", {"name": name}, lambda res: self._loaded(name, res),
                                  lambda _e: self.refresh())
 
     def _loaded(self, name: str, result: dict[str, Any]) -> None:
@@ -328,19 +329,25 @@ class ComparePage(QWidget):
 
     def refresh(self) -> None:
         q = self.quantity.currentData()
-        rows, series = [], []
-        for run in self.runs:
-            res = self.ctx.results.get(run.name, {})
-            s = next((x for x in res.get("statistics", []) if x["quantity"] == q), {})
-            cov = next((i for i in res.get("intervals", []) if i["quantity"] == q
-                        and i["kind"] == "INTERVAL_KIND_COVERAGE_SHORTEST"), None)
-            g = next((x for x in res.get("gumValidations", []) if x["quantity"] == q), None)
-            rows.append([run.short, run.title or "—", run.seed, f"{int(s.get('sampleSize', 0)):,}".replace(",", " "),
-                         fmt(s.get("mean")), fmt(s.get("std"), 5),
-                         f"[{fmt(cov['lower'])}; {fmt(cov['upper'])}]" if cov else "—",
-                         f"{100 * g['relDeviation']:.2f} %" if g and g.get("relDeviation") is not None else "—"])
-            values = self.ctx.samples(run, q)
-            if values is not None:
-                series.append((f"{run.short} (seed {run.seed[:6]}…)" if len(run.seed) > 6 else run.short, values))
+        rows = [compare_row(run, self.ctx.results.get(run.name, {}), q) for run in self.runs]
+        series = [(series_name(run), v) for run in self.runs if (v := self.ctx.samples(run, q)) is not None]
         fill(self.table, rows)
         self.chart.set_data(series, Q_LABEL[q])
+
+
+def _first(items: list[dict[str, Any]], **match: str) -> dict[str, Any] | None:
+    return next((x for x in items if all(x.get(k) == v for k, v in match.items())), None)
+
+
+def compare_row(run: RunRef, res: dict[str, Any], q: str) -> list[str]:
+    """Рядок таблиці порівняння: n, середнє, σ, найкоротший інтервал охоплення, δ GUM для величини q."""
+    s = _first(res.get("statistics", []), quantity=q) or {}
+    cov = _first(res.get("intervals", []), quantity=q, kind="INTERVAL_KIND_COVERAGE_SHORTEST")
+    rel = (_first(res.get("gumValidations", []), quantity=q) or {}).get("relDeviation")
+    return [run.short, run.title or "—", run.seed, f"{int(s.get('sampleSize', 0)):,}".replace(",", " "),
+            fmt(s.get("mean")), fmt(s.get("std"), 5), f"[{fmt(cov['lower'])}; {fmt(cov['upper'])}]" if cov else "—",
+            f"{100 * rel:.2f} %" if rel is not None else "—"]
+
+
+def series_name(run: RunRef) -> str:
+    return f"{run.short} (seed {run.seed[:6]}…)" if len(run.seed) > 6 else f"{run.short} (seed {run.seed})"

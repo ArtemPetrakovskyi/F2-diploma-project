@@ -18,7 +18,7 @@ from mcunc.domain.coordinator import CoordinatorResult
 from mcunc.domain.models import TrajectoryModel
 from mcunc.domain.registry import PluginRegistry
 from mcunc.domain.seeds import AuxStream, aux_generator
-from mcunc.domain.types import ExperimentConfig, FloatArray, Quantity, RunConfig, RunKind
+from mcunc.domain.types import ExperimentConfig, FloatArray, InputSpec, Quantity, RunConfig, RunKind
 
 SOBOL_CI_MAX_RESAMPLES = 1000
 
@@ -59,6 +59,39 @@ def _distribution_analysis(res: RunResults, cfg: RunConfig, values: dict[Quantit
         res.ellipses = [statistics.dispersion_ellipse(x, z, p) for p in probs]
 
 
+def _src(res: RunResults, random_inputs: tuple[InputSpec, ...], x_random: FloatArray,
+         values: dict[Quantity, FloatArray]) -> None:
+    for q, y in values.items():
+        for spec, value in zip(random_inputs, sensitivity.src_indices(x_random, y), strict=True):
+            res.sensitivity.append((q, sensitivity.IndexEstimate(spec.ordinal, spec.code, "SRC", float(value))))
+
+
+def _bounds(ci: FloatArray | None, r: int) -> tuple[float | None, float | None]:
+    return (float(ci[0, r]), float(ci[1, r])) if ci is not None else (None, None)
+
+
+def _sobol(res: RunResults, cfg: RunConfig, random_inputs: tuple[InputSpec, ...],
+           values: dict[Quantity, FloatArray]) -> None:
+    n = 2**cfg.sobol_log2_n
+    _distribution_analysis(res, cfg, {q: v[: 2 * n] for q, v in values.items()})  # блоки A і B — вибірка MC
+    b = min(cfg.analysis.bootstrap_resamples, SOBOL_CI_MAX_RESAMPLES)
+    for q, f in values.items():
+        rng = aux_generator(cfg.root_seed, AuxStream.BOOTSTRAP, 100 + int(q))
+        s1, st, ci1, cit = sensitivity.sobol_indices(f, n, len(random_inputs), b, cfg.analysis.coverage_probability,
+                                                     rng)
+        for r, spec in enumerate(random_inputs):
+            res.sensitivity.append((q, sensitivity.IndexEstimate(spec.ordinal, spec.code, "SOBOL_FIRST",
+                                                                 float(s1[r]), *_bounds(ci1, r))))
+            res.sensitivity.append((q, sensitivity.IndexEstimate(spec.ordinal, spec.code, "SOBOL_TOTAL",
+                                                                 float(st[r]), *_bounds(cit, r))))
+
+
+def _oat(res: RunResults, random_inputs: tuple[InputSpec, ...], values: dict[Quantity, FloatArray]) -> None:
+    for q, y in values.items():
+        for spec, value in zip(random_inputs, sensitivity.oat_effects(y), strict=True):
+            res.sensitivity.append((q, sensitivity.IndexEstimate(spec.ordinal, spec.code, "OAT", float(value))))
+
+
 def analyze(
     exp: ExperimentConfig,
     cfg: RunConfig,
@@ -73,31 +106,11 @@ def analyze(
     if cfg.kind == RunKind.MONTE_CARLO:
         _distribution_analysis(res, cfg, all_values)
         if random_inputs and random_inputs_matrix is not None:
-            x_random = random_inputs_matrix()
-            for q, y in all_values.items():
-                for spec, value in zip(random_inputs, sensitivity.src_indices(x_random, y), strict=True):
-                    res.sensitivity.append((q, sensitivity.IndexEstimate(spec.ordinal, spec.code, "SRC",
-                                                                         float(value))))
+            _src(res, random_inputs, random_inputs_matrix(), all_values)
     elif cfg.kind == RunKind.SOBOL:
-        n = 2**cfg.sobol_log2_n
-        d_r = len(random_inputs)
-        _distribution_analysis(res, cfg, {q: v[: 2 * n] for q, v in all_values.items()})
-        b = min(cfg.analysis.bootstrap_resamples, SOBOL_CI_MAX_RESAMPLES)
-        for q, f in all_values.items():
-            rng = aux_generator(cfg.root_seed, AuxStream.BOOTSTRAP, 100 + int(q))
-            s1, st, ci1, cit = sensitivity.sobol_indices(f, n, d_r, b, cfg.analysis.coverage_probability, rng)
-            for r, spec in enumerate(random_inputs):
-                res.sensitivity.append((q, sensitivity.IndexEstimate(
-                    spec.ordinal, spec.code, "SOBOL_FIRST", float(s1[r]),
-                    float(ci1[0, r]) if ci1 is not None else None, float(ci1[1, r]) if ci1 is not None else None)))
-                res.sensitivity.append((q, sensitivity.IndexEstimate(
-                    spec.ordinal, spec.code, "SOBOL_TOTAL", float(st[r]),
-                    float(cit[0, r]) if cit is not None else None, float(cit[1, r]) if cit is not None else None)))
-    else:  # OAT
-        for q, y in all_values.items():
-            for spec, value in zip(random_inputs, sensitivity.oat_effects(y), strict=True):
-                res.sensitivity.append((q, sensitivity.IndexEstimate(spec.ordinal, spec.code, "OAT", float(value))))
-
+        _sobol(res, cfg, random_inputs, all_values)
+    else:
+        _oat(res, random_inputs, all_values)
     if cfg.analysis.validate_against_gum and res.statistics:
         res.gum, coefficients = gum_results(exp, model, registry, res)
         res.sensitivity += coefficients

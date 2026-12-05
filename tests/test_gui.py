@@ -130,9 +130,9 @@ def test_run_results_sensitivity_bundle_and_event_loop_latency(qtbot: Any, windo
     assert res.k_interval.value.text().startswith("[")
     assert len(res.conv._points) > 10  # крива збіжності на лог-сітці
     sens = window.sensitivity
-    wait(qtbot, window, lambda: len(sens.chart.items()) == 8, 10_000)  # tornado SRC для 8 джерел
+    wait(qtbot, window, lambda: len(sens.chart.entries()) == 8, 10_000)  # tornado SRC для 8 джерел
     sens.method.set_index(4)  # внесок c_i·u_i за GUM
-    wait(qtbot, window, lambda: sens.uncertainties and sens.chart.items(), 10_000)
+    wait(qtbot, window, lambda: sens.uncertainties and sens.chart.entries(), 10_000)
     window.go("trajectories")
     window.trajectories.count.setValue(30)
     window.trajectories.build()
@@ -175,7 +175,7 @@ def test_sobol_run_from_gui(qtbot: Any, window: MainWindow) -> None:
     sens = window.sensitivity
     wait(qtbot, window, lambda: any(s["method"] == "SENSITIVITY_METHOD_SOBOL_FIRST"
                                     for s in sens.result.get("sensitivity", [])), 120_000)
-    assert sens.method.index() == 1 and len(sens.chart.items()) == 8
+    assert sens.method.index() == 1 and len(sens.chart.entries()) == 8
 
 
 def test_sobol_requires_independent_inputs(window: MainWindow) -> None:
@@ -201,7 +201,7 @@ def test_cancel_from_gui(qtbot: Any, window: MainWindow) -> None:
 @pytest.mark.req("SRS-FUN-58")
 def test_export_report_and_theme(qtbot: Any, window: MainWindow, tmp_path: Path) -> None:
     run_mc(qtbot, window, 10_000, "3")
-    window.results.setProperty("headless", True)
+    window.ctx.headless = True
     window.results.export("PDF", str(tmp_path))
     wait(qtbot, window, lambda: window.results.last_export, 60_000)
     assert Path(window.results.last_export).read_bytes()[:5] == b"%PDF-"

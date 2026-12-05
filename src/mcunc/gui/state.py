@@ -109,6 +109,7 @@ class AppContext(QObject):
         self.current: RunRef | None = None
         self.results: dict[str, dict[str, Any]] = {}
         self.experiments: dict[str, dict[str, Any]] = {}
+        self.headless = False  # димовий тест / автоматизація: без модальних вікон
 
     @property
     def user_mode(self) -> bool:

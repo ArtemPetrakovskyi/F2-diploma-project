@@ -127,7 +127,7 @@ class MainWindow(QMainWindow):
         self.experiment.loaded_run.connect(self.run_page.load)
         self.experiment.run_provider = self._run_or_none
         self.history.reproduce_handler = self.reproduce
-        self.results.reproduce_btn.clicked.connect(lambda: self.results.run and self.reproduce(self.results.run.name))
+        self.results.reproduce_btn.clicked.connect(self._reproduce_current)
 
         root = QWidget()
         h = QHBoxLayout(root)
@@ -282,6 +282,8 @@ class MainWindow(QMainWindow):
         self.run_page.start_btn.setEnabled(True)
         self.run_page.cancel_btn.setEnabled(False)
         if self._restarts > MAX_RESTARTS:
+            if self.ctx.headless:
+                return
             QMessageBox.critical(self, "Обчислювальне ядро", "Ядро кілька разів завершилося неочікувано.\n\n"
                                  + (stderr or "Деталі відсутні."))
             return
@@ -312,6 +314,10 @@ class MainWindow(QMainWindow):
             return
         self.go("run")
         self.run_page.reproduce(name)
+
+    def _reproduce_current(self) -> None:
+        if self.results.run is not None:
+            self.reproduce(self.results.run.name)
 
     def _run_or_none(self) -> dict[str, Any] | None:
         try:

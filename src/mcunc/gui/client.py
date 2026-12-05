@@ -55,7 +55,7 @@ def engine_command(mode: str, profile: str, plugins_dir: str | None) -> tuple[st
 
 class EngineClient(QObject):
     ready = Signal(dict)
-    event = Signal(dict)
+    run_event = Signal(dict)  # не «event»: ім'я збігалося б із віртуальним QObject.event()
     failed = Signal(str)
     crashed = Signal(str)
 
@@ -124,7 +124,7 @@ class EngineClient(QObject):
         return self._proc is not None and self._proc.state() == QProcess.ProcessState.Running
 
     def _on_finished(self, *_: object) -> None:
-        for _, on_error, timer, method in list(self._pending.values()):
+        for _cb, on_error, timer, method in list(self._pending.values()):
             timer.stop()
             if on_error is not None:
                 on_error(RpcError(f"{method}: ядро завершилося"))
@@ -179,7 +179,7 @@ class EngineClient(QObject):
 
     def _dispatch(self, msg: dict[str, Any]) -> None:
         if msg.get("method") == "RunEvent":
-            self.event.emit(msg.get("params", {}))
+            self.run_event.emit(msg.get("params", {}))
             return
         rid = msg.get("id")
         entry = self._pending.pop(rid, None) if isinstance(rid, int) else None

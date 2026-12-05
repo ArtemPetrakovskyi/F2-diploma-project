@@ -248,24 +248,29 @@ def main(argv: list[str] | None = None) -> int:
     try:
         engine = build_engine(config)
         return _dispatch(engine, args)
-    except McuncError as err:
-        sys.stderr.write(f"mcunc: {err.code.name}: {err.reason}: {err.message}\n")
-        for v in err.field_violations:
-            sys.stderr.write(f"  {v.field}: {v.description}\n")
-        return engine.errors.exit_code(err) if engine else _exit_for(err)
-    except (OSError, ValueError) as exc:
-        sys.stderr.write(f"mcunc: {type(exc).__name__}: {exc}\n")
-        return EXIT_INVALID if isinstance(exc, ValueError | FileNotFoundError) else EXIT_INTERNAL
-    except Exception as exc:
-        if engine is not None:
-            internal = engine.errors.normalize(exc)
-            sys.stderr.write(f"mcunc: INTERNAL: error id {internal.metadata.get('errorId', '')}\n")
-        else:
-            sys.stderr.write(f"mcunc: INTERNAL: {type(exc).__name__}: {exc}\n")
-        return EXIT_INTERNAL
+    except Exception as exc:  # межа процесу CLI: усе перетворюється на код завершення (2.8.5)
+        return _report_error(engine, exc)
     finally:
         if engine is not None:
             engine.close()
+
+
+def _report_error(engine: Engine | None, exc: Exception) -> int:
+    """Повідомлення в stderr і код завершення: 2/4 — помилки запиту, 70 — внутрішня (лише errorId)."""
+    if isinstance(exc, McuncError):
+        sys.stderr.write(f"mcunc: {exc.code.name}: {exc.reason}: {exc.message}\n")
+        for v in exc.field_violations:
+            sys.stderr.write(f"  {v.field}: {v.description}\n")
+        return engine.errors.exit_code(exc) if engine else _exit_for(exc)
+    if isinstance(exc, OSError | ValueError):
+        sys.stderr.write(f"mcunc: {type(exc).__name__}: {exc}\n")
+        return EXIT_INVALID if isinstance(exc, ValueError | FileNotFoundError) else EXIT_INTERNAL
+    if engine is not None:
+        internal = engine.errors.normalize(exc)
+        sys.stderr.write(f"mcunc: INTERNAL: error id {internal.metadata.get('errorId', '')}\n")
+    else:
+        sys.stderr.write(f"mcunc: INTERNAL: {type(exc).__name__}: {exc}\n")
+    return EXIT_INTERNAL
 
 
 def _exit_for(err: McuncError) -> int:

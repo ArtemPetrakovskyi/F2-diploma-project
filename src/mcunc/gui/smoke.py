@@ -24,13 +24,23 @@ class SmokeTest:
     def __init__(self, app: QApplication, window: MainWindow, report: Path) -> None:
         self.app, self.window, self.report = app, window, report
         self.started = time.monotonic()
-        self.summary: dict[str, Any] = {"ok": False}
+        self.summary: dict[str, Any] = {"ok": False, "stages": []}
+        window.ctx.headless = True
         window.client.ready.connect(self._on_ready)
+        window.client.crashed.connect(lambda err: self._stage("engine crashed", err[-2000:]))
+        window.client.failed.connect(lambda err: self._stage("rpc failed", err))
         window.results.result_loaded.connect(self._on_result)
         QTimer.singleShot(TIMEOUT_MS, lambda: self._finish("timeout"))
+        self._stage("window shown")
+
+    def _stage(self, name: str, detail: str = "") -> None:
+        """Етапи пишуться у звіт одразу: при зависанні видно, на якому кроці воно сталося."""
+        self.summary["stages"].append({"t": round(time.monotonic() - self.started, 2), "stage": name, "detail": detail})
+        self.report.write_text(json.dumps(self.summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _on_ready(self, info: dict[str, Any]) -> None:
         self.summary["engine"] = info.get("engineVersion")
+        self._stage("engine ready", str(info.get("databaseUri", "")))
         page = self.window.run_page
         self.window.experiment.apply_reference()
         page.n_max.setValue(20_000)
@@ -38,6 +48,7 @@ class SmokeTest:
         page.workers.setValue(2)
         page.seed.setText("20260611")
         page.start()
+        self._stage("run started", page.banner.text.text())
 
     def _on_result(self, result: dict[str, Any]) -> None:
         stats = {s["quantity"]: s for s in result.get("statistics", [])}
@@ -48,7 +59,9 @@ class SmokeTest:
 
     def _finish(self, error: str) -> None:
         if error:
-            self.summary.update(ok=False, error=error, stderr=self.window.client.stderr_tail())
+            log = [self.window.run_page.log.item(i).text() for i in range(self.window.run_page.log.count())]
+            self.summary.update(ok=False, error=error, stderr=self.window.client.stderr_tail(), run_log=log,
+                                banner=self.window.run_page.banner.text.text())
         self.summary["seconds"] = round(time.monotonic() - self.started, 2)
         self.report.write_text(json.dumps(self.summary, ensure_ascii=False, indent=2), encoding="utf-8")
         self.window.close()

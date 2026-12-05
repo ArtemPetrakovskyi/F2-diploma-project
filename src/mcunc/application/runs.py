@@ -11,7 +11,9 @@ import math
 import threading
 import time
 import uuid as uuidlib
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
@@ -159,7 +161,7 @@ class RunExperimentUseCase:
     def _plan(self, record: RunRecord, exp: ExperimentRecord, on_progress: object) -> tuple[CoordinatorPlan, int]:
         cfg, ec = record.config, exp.config
         entry = self._ctx.registry.model(ec.model_code)
-        base = {
+        base: dict[str, Any] = {
             "run_id": record.uuid, "root_seed": cfg.root_seed, "model_code": ec.model_code,
             "model_version": ec.model_version, "plugin_sha256": entry.plugin_sha256 or "",
             "settings": ec.settings, "quantities": tuple(Quantity), "timeout_s": self._ctx.settings.chunk_timeout_s,
@@ -176,14 +178,15 @@ class RunExperimentUseCase:
                 design = make_sobol_design(entry.model, ec.inputs, 2**cfg.sobol_log2_n,
                                            aux_generator(cfg.root_seed, AuxStream.SOBOL_DESIGN),
                                            self._ctx.registry.distributions)
-                rows_fn = design.rows
+                rows_fn: Callable[[int, int], FloatArray] = design.rows
                 n_total = design.total_rows
             else:
                 matrix = oat_design(entry.model, ec.inputs, self._ctx.registry.distributions)
                 n_total = matrix.shape[0]
 
-                def rows_fn(a: int, b: int) -> FloatArray:
+                def oat_rows(a: int, b: int) -> FloatArray:
                     return matrix[a:b]
+                rows_fn = oat_rows
 
             def factory(k: int, m: int) -> ChunkTask:
                 start = k * cfg.chunk_size
@@ -310,16 +313,24 @@ class ReproduceExperimentUseCase:
         exp = self._ctx.repository.get_experiment(exp_uuid)
         if exp is None:
             raise not_found(f"experiments/{exp_uuid}")
+        self._check_model(exp)
+        self._check_digests(source)
+        cfg = replace(source.config, workers=min(source.config.workers, self._ctx.settings.max_workers))
+        return self._runs.create_run(exp, cfg, reproduces=run_uuid)
+
+    def _check_model(self, exp: ExperimentRecord) -> None:
+        """Версія моделі й SHA-256 плагіна мають збігатися з тими, що були під час вихідного запуску."""
         entry = self._ctx.registry.model(exp.config.model_code)
         if entry.model.version != exp.config.model_version or (entry.plugin_sha256 or None) != exp.plugin_sha256:
             raise failed_precondition("MODEL_VERSION_MISMATCH", "registered model differs from the source run model",
                                       expected=exp.plugin_sha256 or exp.config.model_version,
                                       actual=entry.plugin_sha256 or entry.model.version)
-        digests = self._ctx.repository.load_digests(run_uuid)
+
+    def _check_digests(self, source: RunRecord) -> None:
+        """Дайджести всіх ⌈N/K⌉ чанків вихідного запуску мають бути збережені (порівняння бітового збігу)."""
+        digests = self._ctx.repository.load_digests(source.uuid)
         expected_chunks = math.ceil(source.n_planned / source.config.chunk_size)
         chunks = {k for k, _, _ in digests}
         if chunks != set(range(expected_chunks)) or len(digests) != expected_chunks * len(Quantity):
             raise failed_precondition("SOURCE_DIGESTS_INCOMPLETE",
                                       f"expected {expected_chunks * len(Quantity)} digests, found {len(digests)}")
-        cfg = replace(source.config, workers=min(source.config.workers, self._ctx.settings.max_workers))
-        return self._runs.create_run(exp, cfg, reproduces=run_uuid)

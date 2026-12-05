@@ -428,42 +428,43 @@ class ExperimentPage(QWidget):
         data = self.model.currentData()
         if data is None:
             raise ValueError("Модель не вибрано (ядро ще не готове)")
-        inputs: list[dict[str, Any]] = []
-        ordinals: dict[str, int] = {}
-        for r in range(self.table.rowCount()):
-            kind = self._kind(r)
-            if kind == "default":
-                continue
-            spec = self._spec(r)
-            assert spec is not None
-            desc = self.table.item(r, COL_INPUT).data(Qt.ItemDataRole.UserRole)
-            entry: dict[str, Any] = {"ordinal": len(inputs), "code": desc["code"], "unit": desc["unit"]}
-            if kind == "fixed":
-                entry["fixedValue"] = spec.fixed_value
-            elif kind == "empirical":
-                raw = np.asarray(self._empirical[desc["code"]], dtype="<f8").tobytes()
-                entry["distribution"] = {"empirical": {"valuesF64le": base64.b64encode(raw).decode()}}
-            else:
-                fields = DISTRIBUTIONS[DIST_INDEX[kind]][2]
-                entry["distribution"] = {kind: {f: v for (f, _), v in zip(fields, self._params(r), strict=False)}}
-            ordinals[desc["code"]] = len(inputs)
-            inputs.append(entry)
+        inputs = [self._input_entry(r) for r in range(self.table.rowCount()) if self._kind(r) != "default"]
+        for ordinal, entry in enumerate(inputs):
+            entry["ordinal"] = ordinal
         if not inputs:
             raise ValueError("Задайте хоча б одну вхідну величину")
         if not self.correlation_ok():
             raise ValueError("Кореляційна матриця не є додатно визначеною")
-        correlations = []
-        for (a, b), rho in sorted(self._corr.items()):
-            if rho == 0 or a not in ordinals or b not in ordinals or a not in self.random_codes() \
-                    or b not in self.random_codes():
-                continue
-            i, j = sorted((ordinals[a], ordinals[b]))
-            correlations.append({"i": i, "j": j, "rho": rho})
         integrator: dict[str, Any] = ({"rk4": {"stepS": self.step.value()}} if self.method.currentIndex() == 0
                                       else {"dopri5": {"rtol": self.rtol.value(), "atol": self.atol.value()}})
         return {"title": self.title.text().strip() or "Експеримент", "model": data["model"], "integrator": integrator,
                 "impactHeightM": self.impact.value(), "maxSteps": self.max_steps.value(), "inputs": inputs,
-                "correlations": correlations}
+                "correlations": self._correlation_entries({e["code"]: e["ordinal"] for e in inputs})}
+
+    def _input_entry(self, r: int) -> dict[str, Any]:
+        """Рядок таблиці джерел → InputQuantity (стала, параметричний або емпіричний розподіл)."""
+        kind = self._kind(r)
+        spec = self._spec(r)  # ValueError з поясненням для некоректних параметрів
+        assert spec is not None
+        item = self.table.item(r, COL_INPUT)
+        assert item is not None
+        desc = item.data(Qt.ItemDataRole.UserRole)
+        entry: dict[str, Any] = {"ordinal": 0, "code": desc["code"], "unit": desc["unit"]}
+        if kind == "fixed":
+            entry["fixedValue"] = spec.fixed_value
+        elif kind == "empirical":
+            raw = np.asarray(self._empirical[desc["code"]], dtype="<f8").tobytes()
+            entry["distribution"] = {"empirical": {"valuesF64le": base64.b64encode(raw).decode()}}
+        else:
+            fields = DISTRIBUTIONS[DIST_INDEX[kind]][2]
+            entry["distribution"] = {kind: {f: v for (f, _), v in zip(fields, self._params(r), strict=False)}}
+        return entry
+
+    def _correlation_entries(self, ordinals: dict[str, int]) -> list[dict[str, Any]]:
+        """Ненульові кореляції між випадковими величинами; індекси i < j — порядкові номери входів."""
+        random = set(self.random_codes()) & set(ordinals)
+        pairs = [(a, b, rho) for (a, b), rho in sorted(self._corr.items()) if rho != 0 and {a, b} <= random]
+        return [dict(zip(("i", "j"), sorted((ordinals[a], ordinals[b])), strict=True), rho=rho) for a, b, rho in pairs]
 
     def apply_reference(self) -> None:
         self._corr = dict(REFERENCE_CORRELATIONS)
@@ -478,7 +479,20 @@ class ExperimentPage(QWidget):
         if idx < 0:
             raise ValueError(f"Модель {code} не зареєстрована в ядрі")
         self.title.setText(experiment.get("title", ""))
-        integ = experiment.get("integrator", {})
+        self._load_integrator(experiment.get("integrator", {}))
+        self.impact.setValue(float(experiment.get("impactHeightM", 0.0)))
+        self.max_steps.setValue(int(experiment.get("maxSteps", 100_000)))
+        inputs = experiment.get("inputs", [])
+        state = {q["code"]: self._input_state(q) for q in inputs}
+        by_ordinal = {int(q.get("ordinal", 0)): q["code"] for q in inputs}
+        self._corr = {(by_ordinal[c["i"]], by_ordinal[c["j"]]): float(c["rho"])
+                      for c in experiment.get("correlations", [])}
+        self.model.blockSignals(True)
+        self.model.setCurrentIndex(idx)
+        self.model.blockSignals(False)
+        self._fill_rows(self._models[idx].get("inputs", []), state)
+
+    def _load_integrator(self, integ: dict[str, Any]) -> None:
         if "dopri5" in integ:
             self.method.setCurrentIndex(1)
             self.rtol.setValue(float(integ["dopri5"].get("rtol", 1e-8)))
@@ -486,31 +500,19 @@ class ExperimentPage(QWidget):
         else:
             self.method.setCurrentIndex(0)
             self.step.setValue(float(integ.get("rk4", {}).get("stepS", 0.05)))
-        self.impact.setValue(float(experiment.get("impactHeightM", 0.0)))
-        self.max_steps.setValue(int(experiment.get("maxSteps", 100_000)))
-        state: dict[str, dict[str, Any]] = {}
-        by_ordinal: dict[int, str] = {}
-        for q in experiment.get("inputs", []):
-            by_ordinal[int(q.get("ordinal", 0))] = q["code"]
-            if "fixedValue" in q:
-                state[q["code"]] = {"code": q["code"], "kind": "fixed", "params": [float(q["fixedValue"])]}
-                continue
-            dist = q.get("distribution", {})
-            kind = next(iter(dist))
-            if kind == "empirical":
-                raw = base64.b64decode(dist[kind]["valuesF64le"])
-                self._empirical[q["code"]] = [float(v) for v in np.frombuffer(raw, dtype="<f8")]
-                state[q["code"]] = {"code": q["code"], "kind": kind, "params": []}
-            else:
-                fields = DISTRIBUTIONS[DIST_INDEX[kind]][2]
-                state[q["code"]] = {"code": q["code"], "kind": kind,
-                                    "params": [float(dist[kind].get(f, 0.0)) for f, _ in fields]}
-        self._corr = {(by_ordinal[c["i"]], by_ordinal[c["j"]]): float(c["rho"])
-                      for c in experiment.get("correlations", [])}
-        self.model.blockSignals(True)
-        self.model.setCurrentIndex(idx)
-        self.model.blockSignals(False)
-        self._fill_rows(self._models[idx].get("inputs", []), state)
+
+    def _input_state(self, q: dict[str, Any]) -> dict[str, Any]:
+        """InputQuantity (ProtoJSON) → стан рядка таблиці: вид розподілу і параметри p₁…p₄."""
+        if "fixedValue" in q:
+            return {"code": q["code"], "kind": "fixed", "params": [float(q["fixedValue"])]}
+        dist = q.get("distribution", {})
+        kind = next(iter(dist))
+        if kind == "empirical":
+            raw = base64.b64decode(dist[kind]["valuesF64le"])
+            self._empirical[q["code"]] = [float(v) for v in np.frombuffer(raw, dtype="<f8")]
+            return {"code": q["code"], "kind": kind, "params": []}
+        fields = DISTRIBUTIONS[DIST_INDEX[kind]][2]
+        return {"code": q["code"], "kind": kind, "params": [float(dist[kind].get(f, 0.0)) for f, _ in fields]}
 
     # ------------------------------------------------------------------ файли
 

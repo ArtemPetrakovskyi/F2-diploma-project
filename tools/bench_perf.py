@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import psutil
 
@@ -151,7 +152,7 @@ def perf03(workers: int) -> dict:
         engine.close()
 
 
-def main() -> int:
+def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--perf01", action="store_true")
     ap.add_argument("--perf02", action="store_true")
@@ -161,28 +162,33 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--chunk", type=int, default=10_000)
     ap.add_argument("--json", type=Path)
-    args = ap.parse_args()
-    env = {"python": platform.python_version(), "platform": platform.platform(), "cpu_logical": os.cpu_count(),
-           "cpu_physical": psutil.cpu_count(logical=False), "ram_gib": round(psutil.virtual_memory().total / 2**30, 1)}
-    results: dict[str, object] = {"environment": env}
-    if args.perf01 or args.all:
-        results["perf01"] = perf01(args.repeats, args.workers, args.chunk)
-        print(json.dumps(results["perf01"], ensure_ascii=False))
-    if args.perf02 or args.all:
-        results["perf02"] = perf02(200_000, args.chunk)
-        print(json.dumps(results["perf02"], ensure_ascii=False))
-    if args.perf03 or args.all:
-        results["perf03"] = perf03(args.workers)
-        print(json.dumps(results["perf03"], ensure_ascii=False))
-    if args.json:
-        args.json.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    return ap.parse_args()
+
+
+def verdict(results: dict[str, Any]) -> bool:
+    """PERF-01: p95 ≤ 60 с і RES-01: пік RSS ≤ 1 ГіБ; PERF-03: ≤ 60 с."""
     ok = True
     if "perf01" in results:
-        r = results["perf01"]
-        ok &= r["p95_s"] <= 60.0 and r["peak_rss_mib"] <= 1024  # type: ignore[index]
+        ok &= results["perf01"]["p95_s"] <= 60.0 and results["perf01"]["peak_rss_mib"] <= 1024
     if "perf03" in results:
-        ok &= results["perf03"]["time_s"] <= 60.0  # type: ignore[index]
-    return 0 if ok else 1
+        ok &= results["perf03"]["time_s"] <= 60.0
+    return ok
+
+
+def main() -> int:
+    args = parse_args()
+    env = {"python": platform.python_version(), "platform": platform.platform(), "cpu_logical": os.cpu_count(),
+           "cpu_physical": psutil.cpu_count(logical=False), "ram_gib": round(psutil.virtual_memory().total / 2**30, 1)}
+    results: dict[str, Any] = {"environment": env}
+    benches = {"perf01": lambda: perf01(args.repeats, args.workers, args.chunk),
+               "perf02": lambda: perf02(200_000, args.chunk), "perf03": lambda: perf03(args.workers)}
+    for key, bench in benches.items():
+        if getattr(args, key) or args.all:
+            results[key] = bench()
+            print(json.dumps(results[key], ensure_ascii=False))
+    if args.json:
+        args.json.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0 if verdict(results) else 1
 
 
 if __name__ == "__main__":

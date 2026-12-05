@@ -442,13 +442,19 @@ class SqliteExperimentRepository:
             [(run_id, s.quantity.name, s.chunk_index, s.n_values, "ZLIB_F64LE" if s.values is not None else None,
               _compress(s.values), s.sha256) for s in res.samples],
         )
-        stat_rows = []
-        for q, st in res.statistics.items():
-            values = (st.mean, st.median, st.variance, st.std, st.skewness, st.kurtosis, st.std_error_mean)
-            stat_rows += [(run_id, q.name, m, 0.0, v) for m, v in zip(STAT_METRICS, values, strict=True) if _finite(v)]
-            stat_rows += [(run_id, q.name, "QUANTILE", p, v) for p, v in st.quantiles if _finite(v)]
         conn.executemany("INSERT INTO statistic_result (run_id, quantity, metric, level, value) VALUES (?, ?, ?, ?, ?)",
-                         stat_rows)
+                         _statistic_rows(run_id, res.statistics))
+        self._insert_distribution_tables(conn, run_id, res)
+        self._insert_sensitivity(conn, run_id, exp_id, res.sensitivity)
+        self._insert_gum(conn, run_id, res.gum)
+        conn.executemany(
+            "INSERT INTO convergence_point (run_id, quantity, n, mean, std, std_error_mean) VALUES (?, ?, ?, ?, ?, ?)",
+            [(run_id, q.name, c.n, c.mean, c.std, c.std_error_mean) for q, c in res.convergence],
+        )
+
+    @staticmethod
+    def _insert_distribution_tables(conn: sqlite3.Connection, run_id: int, res: RunResults) -> None:
+        """Інтервали, тести нормальності, еліпси розсіювання; нескінченні значення не зберігаються (STRICT REAL)."""
         conn.executemany(
             "INSERT INTO interval_result (run_id, quantity, kind, probability, lower, upper, bootstrap_resamples) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -466,12 +472,6 @@ class SqliteExperimentRepository:
             "angle_rad) VALUES (?, ?, ?, ?, ?, ?, ?)",
             [(run_id, e.probability, e.center_x, e.center_z, e.semi_major, e.semi_minor, e.angle_rad)
              for e in res.ellipses if all(_finite(v) for v in (e.center_x, e.center_z, e.semi_major))],
-        )
-        self._insert_sensitivity(conn, run_id, exp_id, res.sensitivity)
-        self._insert_gum(conn, run_id, res.gum)
-        conn.executemany(
-            "INSERT INTO convergence_point (run_id, quantity, n, mean, std, std_error_mean) VALUES (?, ?, ?, ?, ?, ?)",
-            [(run_id, q.name, c.n, c.mean, c.std, c.std_error_mean) for q, c in res.convergence],
         )
 
     @staticmethod
@@ -515,56 +515,52 @@ class SqliteExperimentRepository:
             row = conn.execute("SELECT id, experiment_id FROM simulation_run WHERE uuid = ?", (uuid,)).fetchone()
             if row is None:
                 raise not_found(uuid)
-            run_id = row["id"]
             res = RunResults()
-            stats_raw: dict[Quantity, dict[str, Any]] = {}
-            for r in conn.execute("SELECT quantity, metric, level, value FROM statistic_result WHERE run_id = ? "
-                                  "ORDER BY quantity, metric, level", (run_id,)):
-                d = stats_raw.setdefault(Quantity[r["quantity"]], {"quantiles": []})
-                if r["metric"] == "QUANTILE":
-                    d["quantiles"].append((float(r["level"]), float(r["value"])))
-                else:
-                    d[r["metric"]] = float(r["value"])
-            sizes = self._sample_sizes(conn, run_id)
-            for q, d in stats_raw.items():
-                res.statistics[q] = QuantityStatistics(
-                    sample_size=sizes.get(q, 0), mean=d.get("MEAN", math.nan), median=d.get("MEDIAN", math.nan),
-                    variance=d.get("VARIANCE", math.nan), std=d.get("STD", math.nan),
-                    skewness=d.get("SKEWNESS", math.nan), kurtosis=d.get("KURTOSIS", math.nan),
-                    std_error_mean=d.get("STD_ERROR_MEAN", math.nan), quantiles=d["quantiles"],
-                )
-            for r in conn.execute("SELECT * FROM interval_result WHERE run_id = ? ORDER BY quantity, kind", (run_id,)):
-                res.intervals.append((Quantity[r["quantity"]], IntervalEstimate(
-                    r["kind"], r["probability"], r["lower"], r["upper"], r["bootstrap_resamples"])))
-            for r in conn.execute("SELECT * FROM normality_test WHERE run_id = ? ORDER BY quantity, test", (run_id,)):
-                res.normality.append((Quantity[r["quantity"]], NormalityResult(
-                    r["test"], r["statistic"], r["p_value"], r["sample_size"])))
-            for r in conn.execute("SELECT * FROM dispersion_ellipse WHERE run_id = ? ORDER BY probability", (run_id,)):
-                res.ellipses.append(Ellipse(r["probability"], r["center_x"], r["center_z"], r["semi_major"],
-                                            r["semi_minor"], r["angle_rad"]))
-            for r in conn.execute(
-                "SELECT s.*, q.ordinal, q.code FROM sensitivity_index s JOIN input_quantity q ON q.id = s.input_id "
-                "WHERE s.run_id = ? ORDER BY s.method, s.quantity, q.ordinal", (run_id,)
-            ):
-                res.sensitivity.append((Quantity[r["quantity"]], IndexEstimate(
-                    r["ordinal"], r["code"], r["method"], r["value"], r["ci_lower"], r["ci_upper"])))
-            for r in conn.execute("SELECT * FROM gum_validation WHERE run_id = ? ORDER BY quantity", (run_id,)):
-                res.gum.append(GumQuantityResult(Quantity[r["quantity"]], r["y_at_estimate"], r["u_gum"], r["u_mc"],
-                                                 r["rel_deviation"], r["mean_shift"], r["reference_mean"],
-                                                 r["reference_std"], r["model_evaluations"]))
-            for r in conn.execute("SELECT * FROM convergence_point WHERE run_id = ? ORDER BY quantity, n", (run_id,)):
-                res.convergence.append((Quantity[r["quantity"]], ConvergencePoint(
-                    r["n"], r["mean"], r["std"], r["std_error_mean"])))
-        # Порядок величин — як у контракті (RANGE, TIME_OF_FLIGHT, …), а не алфавітний порядок TEXT
-        kinds = {"COVERAGE_SHORTEST": 0, "CI_MEAN_STUDENT": 1, "CI_BOOTSTRAP_PERCENTILE": 2}
-        methods = {"SRC": 0, "SOBOL_FIRST": 1, "SOBOL_TOTAL": 2, "OAT": 3, "GUM_COEFFICIENT": 4}
-        res.statistics = dict(sorted(res.statistics.items()))
-        res.intervals.sort(key=lambda it: (it[0], kinds.get(it[1].kind, 9), it[1].probability))
-        res.normality.sort(key=lambda it: (it[0], it[1].test))
-        res.sensitivity.sort(key=lambda it: (methods.get(it[1].method, 9), it[0], it[1].ordinal))
-        res.gum.sort(key=lambda g: g.quantity)
-        res.convergence.sort(key=lambda it: (it[0], it[1].n))
+            res.statistics = self._load_statistics(conn, row["id"])
+            self._load_tables(conn, row["id"], res)
+        _sort_results(res)
         return res
+
+    def _load_statistics(self, conn: sqlite3.Connection, run_id: int) -> dict[Quantity, QuantityStatistics]:
+        raw: dict[Quantity, dict[str, Any]] = {}
+        for r in conn.execute("SELECT quantity, metric, level, value FROM statistic_result WHERE run_id = ? "
+                              "ORDER BY quantity, metric, level", (run_id,)):
+            d = raw.setdefault(Quantity[r["quantity"]], {"quantiles": []})
+            if r["metric"] == "QUANTILE":
+                d["quantiles"].append((float(r["level"]), float(r["value"])))
+            else:
+                d[r["metric"]] = float(r["value"])
+        sizes = self._sample_sizes(conn, run_id)
+        return {q: QuantityStatistics(
+            sample_size=sizes.get(q, 0), mean=d.get("MEAN", math.nan), median=d.get("MEDIAN", math.nan),
+            variance=d.get("VARIANCE", math.nan), std=d.get("STD", math.nan), skewness=d.get("SKEWNESS", math.nan),
+            kurtosis=d.get("KURTOSIS", math.nan), std_error_mean=d.get("STD_ERROR_MEAN", math.nan),
+            quantiles=d["quantiles"]) for q, d in raw.items()}
+
+    @staticmethod
+    def _load_tables(conn: sqlite3.Connection, run_id: int, res: RunResults) -> None:
+        def rows(sql: str) -> list[sqlite3.Row]:
+            return conn.execute(sql, (run_id,)).fetchall()
+
+        res.intervals = [(Quantity[r["quantity"]], IntervalEstimate(
+            r["kind"], r["probability"], r["lower"], r["upper"], r["bootstrap_resamples"]))
+            for r in rows("SELECT * FROM interval_result WHERE run_id = ?")]
+        res.normality = [(Quantity[r["quantity"]], NormalityResult(
+            r["test"], r["statistic"], r["p_value"], r["sample_size"]))
+            for r in rows("SELECT * FROM normality_test WHERE run_id = ?")]
+        res.ellipses = [Ellipse(r["probability"], r["center_x"], r["center_z"], r["semi_major"], r["semi_minor"],
+                                r["angle_rad"]) for r in rows("SELECT * FROM dispersion_ellipse WHERE run_id = ? "
+                                                              "ORDER BY probability")]
+        res.sensitivity = [(Quantity[r["quantity"]], IndexEstimate(
+            r["ordinal"], r["code"], r["method"], r["value"], r["ci_lower"], r["ci_upper"]))
+            for r in rows("SELECT s.*, q.ordinal, q.code FROM sensitivity_index s JOIN input_quantity q "
+                          "ON q.id = s.input_id WHERE s.run_id = ?")]
+        res.gum = [GumQuantityResult(Quantity[r["quantity"]], r["y_at_estimate"], r["u_gum"], r["u_mc"],
+                                     r["rel_deviation"], r["mean_shift"], r["reference_mean"], r["reference_std"],
+                                     r["model_evaluations"])
+                   for r in rows("SELECT * FROM gum_validation WHERE run_id = ?")]
+        res.convergence = [(Quantity[r["quantity"]], ConvergencePoint(r["n"], r["mean"], r["std"], r["std_error_mean"]))
+                           for r in rows("SELECT * FROM convergence_point WHERE run_id = ?")]
 
     @staticmethod
     def _sample_sizes(conn: sqlite3.Connection, run_id: int) -> dict[Quantity, int]:
@@ -621,3 +617,26 @@ def _compress(values: np.ndarray | None) -> bytes | None:
     if values is None:
         return None
     return zlib.compress(np.ascontiguousarray(values, dtype="<f8").tobytes(), 6)
+
+
+_INTERVAL_ORDER = {"COVERAGE_SHORTEST": 0, "CI_MEAN_STUDENT": 1, "CI_BOOTSTRAP_PERCENTILE": 2}
+_METHOD_ORDER = {"SRC": 0, "SOBOL_FIRST": 1, "SOBOL_TOTAL": 2, "OAT": 3, "GUM_COEFFICIENT": 4}
+
+
+def _sort_results(res: RunResults) -> None:
+    """Порядок величин — як у контракті (RANGE, TIME_OF_FLIGHT, …), а не алфавітний порядок TEXT у БД."""
+    res.statistics = dict(sorted(res.statistics.items()))
+    res.intervals.sort(key=lambda it: (it[0], _INTERVAL_ORDER.get(it[1].kind, 9), it[1].probability))
+    res.normality.sort(key=lambda it: (it[0], it[1].test))
+    res.sensitivity.sort(key=lambda it: (_METHOD_ORDER.get(it[1].method, 9), it[0], it[1].ordinal))
+    res.gum.sort(key=lambda g: g.quantity)
+    res.convergence.sort(key=lambda it: (it[0], it[1].n))
+
+
+def _statistic_rows(run_id: int, statistics: dict[Quantity, QuantityStatistics]) -> list[tuple[object, ...]]:
+    rows: list[tuple[object, ...]] = []
+    for q, st in statistics.items():
+        values = (st.mean, st.median, st.variance, st.std, st.skewness, st.kurtosis, st.std_error_mean)
+        rows += [(run_id, q.name, m, 0.0, v) for m, v in zip(STAT_METRICS, values, strict=True) if _finite(v)]
+        rows += [(run_id, q.name, "QUANTILE", p, v) for p, v in st.quantiles if _finite(v)]
+    return rows

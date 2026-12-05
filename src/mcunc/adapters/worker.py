@@ -79,4 +79,5 @@ def execute_chunk_bytes(request: bytes, reg: PluginRegistry | None = None) -> by
     if entry.model.version != task.model_version:
         raise PluginError(task.model_code, "MODEL_VERSION_MISMATCH",
                           f"worker has version {entry.model.version}, request requires {task.model_version}")
-    return outcome_to_proto(compute_chunk(task, reg)).SerializeToString()
+    data: bytes = outcome_to_proto(compute_chunk(task, reg)).SerializeToString()
+    return data

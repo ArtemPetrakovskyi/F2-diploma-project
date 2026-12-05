@@ -100,22 +100,28 @@ class ThemedChart(QChartView):
         shiboken6.delete(old)
         self._style()
 
-    def _axis(self, title: str, log: bool = False) -> QValueAxis | QLogValueAxis:
+    def _style_axis(self, ax: QValueAxis | QLogValueAxis, title: str) -> None:
         p = self._palette
-        ax: QValueAxis | QLogValueAxis = QLogValueAxis() if log else QValueAxis()
-        if isinstance(ax, QLogValueAxis):
-            ax.setBase(10)
-            ax.setLabelFormat("%g")
-            ax.setMinorTickCount(-1)
-        else:
-            ax.setLabelFormat("%.6g")
-            ax.setTickCount(6)
         ax.setTitleText(title)
         ax.setTitleBrush(QBrush(QColor(p.text_muted)))
         ax.setLabelsColor(QColor(p.text_muted))
         ax.setGridLineColor(QColor(p.border))
         ax.setLinePenColor(QColor(p.border))
         ax.setMinorGridLineColor(_alpha(p.border, 90))
+
+    def _axis(self, title: str) -> QValueAxis:
+        ax = QValueAxis()
+        ax.setLabelFormat("%.6g")
+        ax.setTickCount(6)
+        self._style_axis(ax, title)
+        return ax
+
+    def _log_axis(self, title: str) -> QLogValueAxis:
+        ax = QLogValueAxis()
+        ax.setBase(10)
+        ax.setLabelFormat("%g")
+        ax.setMinorTickCount(-1)
+        self._style_axis(ax, title)
         return ax
 
     def _attach(self, series: object, ax_x: object, ax_y: object) -> None:
@@ -231,7 +237,6 @@ class ScatterChart(ThemedChart):
         self.redraw()
 
     def _draw(self) -> None:
-        p = self._palette
         if (self._x is None or self._z is None) and not self._ellipses:
             self._empty("Вибірки не збережено")
             return
@@ -239,39 +244,49 @@ class ScatterChart(ThemedChart):
         ax_y = self._axis("Бічне відхилення z, м")
         self._chart.addAxis(ax_x, Qt.AlignmentFlag.AlignBottom)
         self._chart.addAxis(ax_y, Qt.AlignmentFlag.AlignLeft)
-        xs_all: list[float] = []
-        zs_all: list[float] = []
-        if self._x is not None and self._z is not None:
-            ok = np.isfinite(self._x) & np.isfinite(self._z)
-            x, z = self._x[ok], self._z[ok]
-            if x.size > MAX_SCATTER:
-                idx = np.linspace(0, x.size - 1, MAX_SCATTER).astype(int)
-                x, z = x[idx], z[idx]
-            sc = QScatterSeries()
-            sc.setName(f"Точки падіння ({x.size} з {int(ok.sum())})")
-            sc.setMarkerSize(4.5)
-            sc.setColor(_alpha(p.series[0], 110))
-            sc.setBorderColor(Qt.GlobalColor.transparent)
-            sc.replace([QPointF(float(a), float(b)) for a, b in zip(x, z, strict=True)])
-            self._attach(sc, ax_x, ax_y)
-            xs_all += [float(x.min()), float(x.max())]
-            zs_all += [float(z.min()), float(z.max())]
+        clouds = [*self._points(ax_x, ax_y), *self._ellipse_lines(ax_x, ax_y)]
+        if clouds:
+            _fit(ax_x, np.concatenate([c[0] for c in clouds]))
+            _fit(ax_y, np.concatenate([c[1] for c in clouds]))
+
+    def _points(self, ax_x: QValueAxis, ax_y: QValueAxis) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Точки падіння; понад MAX_SCATTER — рівномірне проріджування для швидкості відмальовування."""
+        if self._x is None or self._z is None:
+            return []
+        ok = np.isfinite(self._x) & np.isfinite(self._z)
+        x, z = self._x[ok], self._z[ok]
+        if x.size == 0:
+            return []
+        if x.size > MAX_SCATTER:
+            idx = np.linspace(0, x.size - 1, MAX_SCATTER).astype(int)
+            x, z = x[idx], z[idx]
+        sc = QScatterSeries()
+        sc.setName(f"Точки падіння ({x.size} з {int(ok.sum())})")
+        sc.setMarkerSize(4.5)
+        sc.setColor(_alpha(self._palette.series[0], 110))
+        sc.setBorderColor(Qt.GlobalColor.transparent)
+        sc.replace([QPointF(float(a), float(b)) for a, b in zip(x, z, strict=True)])
+        self._attach(sc, ax_x, ax_y)
+        return [(x, z)]
+
+    def _ellipse_lines(self, ax_x: QValueAxis, ax_y: QValueAxis) -> list[tuple[np.ndarray, np.ndarray]]:
+        p, out = self._palette, []
+        t = np.linspace(0, 2 * math.pi, 120)
         for i, e in enumerate(self._ellipses):
-            t = np.linspace(0, 2 * math.pi, 120)
             c, s = math.cos(e["angleRad"]), math.sin(e["angleRad"])
             a, b = e["semiMajor"], e["semiMinor"]
             ex = e["centerX"] + a * np.cos(t) * c - b * np.sin(t) * s
             ez = e["centerZ"] + a * np.cos(t) * s + b * np.sin(t) * c
-            color = p.series[(i + 1) % len(p.series)]
-            self._attach(self._line(list(zip(ex, ez, strict=True)), color, 2.2,
+            self._attach(self._line(list(zip(ex, ez, strict=True)), p.series[(i + 1) % len(p.series)], 2.2,
                                     f"Еліпс p = {e['probability']:g}"), ax_x, ax_y)
-            xs_all += [float(ex.min()), float(ex.max())]
-            zs_all += [float(ez.min()), float(ez.max())]
-        if xs_all:
-            pad_x = (max(xs_all) - min(xs_all)) * 0.05 or 1.0
-            pad_z = (max(zs_all) - min(zs_all)) * 0.05 or 1.0
-            ax_x.setRange(min(xs_all) - pad_x, max(xs_all) + pad_x)
-            ax_y.setRange(min(zs_all) - pad_z, max(zs_all) + pad_z)
+            out.append((ex, ez))
+        return out
+
+
+def _fit(ax: QValueAxis, values: np.ndarray, pad: float = 0.05) -> None:
+    lo, hi = float(values.min()), float(values.max())
+    margin = (hi - lo) * pad or 1.0
+    ax.setRange(lo - margin, hi + margin)
 
 
 class ConvergenceChart(ThemedChart):
@@ -293,7 +308,7 @@ class ConvergenceChart(ThemedChart):
         n = np.array([float(q["n"]) for q in pts])
         mean = np.array([float(q["mean"]) for q in pts])
         se = np.array([float(q.get("stdErrorMean", 0.0)) for q in pts])
-        ax_x = self._axis("Обсяг вибірки n (логарифмічна шкала)", log=True)
+        ax_x = self._log_axis("Обсяг вибірки n (логарифмічна шкала)")
         ax_y = self._axis(self._label)
         self._chart.addAxis(ax_x, Qt.AlignmentFlag.AlignBottom)
         self._chart.addAxis(ax_y, Qt.AlignmentFlag.AlignLeft)
@@ -324,7 +339,7 @@ class TornadoChart(ThemedChart):
         self._label = label
         self.redraw()
 
-    def items(self) -> list[tuple[str, float]]:
+    def entries(self) -> list[tuple[str, float]]:
         return list(self._items)
 
     def _draw(self) -> None:
@@ -436,11 +451,16 @@ class CompareChart(ThemedChart):
         top = 0.0
         for i, (name, v) in enumerate(data):
             dens, _ = np.histogram(v, bins=edges, density=True)
-            pts: list[tuple[float, float]] = [(edges[0], 0.0)]
-            for d, a, b in zip(dens, edges[:-1], edges[1:], strict=True):
-                pts += [(a, d), (b, d)]
-            pts.append((edges[-1], 0.0))
-            self._attach(self._line(pts, p.series[i % len(p.series)], 2.0, name), ax_x, ax_y)
+            self._attach(self._line(_steps(dens, edges), p.series[i % len(p.series)], 2.0, name), ax_x, ax_y)
             top = max(top, float(dens.max()))
         ax_x.setRange(float(edges[0]), float(edges[-1]))
         ax_y.setRange(0.0, top * 1.1 or 1.0)
+
+
+def _steps(dens: np.ndarray, edges: np.ndarray) -> list[tuple[float, float]]:
+    """Ступінчаста лінія гістограми щільності (контур без заливки — кілька запусків не перекриваються)."""
+    pts: list[tuple[float, float]] = [(float(edges[0]), 0.0)]
+    for d, a, b in zip(dens, edges[:-1], edges[1:], strict=True):
+        pts += [(float(a), float(d)), (float(b), float(d))]
+    pts.append((float(edges[-1]), 0.0))
+    return pts

@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from operator import attrgetter, itemgetter
 
 import numpy as np
 
@@ -18,10 +19,10 @@ from mcunc.domain.chunks import ChunkTask, chunk_inputs
 from mcunc.domain.distributions import cholesky_for
 from mcunc.domain.errors import McuncError, StatusCode, failed_precondition, invalid_argument, not_found
 from mcunc.domain.gum import GumQuantityResult
-from mcunc.domain.models import TrajectoryPoints
+from mcunc.domain.models import TrajectoryModel, TrajectoryPoints
 from mcunc.domain.seeds import AuxStream, aux_generator
 from mcunc.domain.sensitivity import make_sobol_design, oat_design
-from mcunc.domain.types import FloatArray, Quantity, RunKind, RunProgress, RunStatus
+from mcunc.domain.types import ExperimentConfig, FloatArray, Quantity, RunKind, RunProgress, RunStatus
 
 # Відповідь ≤ 16 МіБ у ProtoJSON: bytes кодуються base64 (×4/3), 32 Б на точку (t, x, y, z)
 MAX_BUNDLE_POINTS = (16 * 1024 * 1024 * 3 // 4 - 64 * 1024) // 32
@@ -66,17 +67,7 @@ class RunQueryService:
     def get_result(self, name: str, quantities: Sequence[Quantity]) -> RunResults:
         rec = self.succeeded_run(name)
         res = self._ctx.repository.load_results(rec.uuid)
-        if quantities:
-            keep = set(quantities)
-            res.statistics = {q: s for q, s in res.statistics.items() if q in keep}
-            res.intervals = [(q, i) for q, i in res.intervals if q in keep]
-            res.normality = [(q, t) for q, t in res.normality if q in keep]
-            res.sensitivity = [(q, s) for q, s in res.sensitivity if q in keep]
-            res.gum = [g for g in res.gum if g.quantity in keep]
-            res.convergence = [(q, c) for q, c in res.convergence if q in keep]
-            if not keep & {Quantity.IMPACT_X, Quantity.IMPACT_Z}:
-                res.ellipses = []
-        return res
+        return _filter_results(res, set(quantities)) if quantities else res
 
     def trajectory_bundle(self, name: str, indices: Sequence[int], time_step_s: float) -> list[tuple[int,
                                                                                                     TrajectoryPoints]]:
@@ -84,40 +75,68 @@ class RunQueryService:
         rec = self.succeeded_run(name)
         exp = self._ctx.repository.get_experiment(rec.experiment_uuid)
         assert exp is not None
-        total = rec.n_completed
-        bad = [i for i in indices if i >= total]
-        if bad:
-            raise invalid_argument("sample_indices", f"index {bad[0]} is out of range [0; {total - 1}]",
-                                   reason="SAMPLE_INDEX_OUT_OF_RANGE")
-        cfg, ec = rec.config, exp.config
-        entry = self._ctx.registry.model(ec.model_code)
-        k_size = cfg.chunk_size
-        rows: dict[int, FloatArray] = {}
-        if cfg.kind == RunKind.MONTE_CARLO:
-            chol = cholesky_for(ec.inputs, ec.correlations)
-            by_chunk: dict[int, list[int]] = {}
-            for j in indices:
-                by_chunk.setdefault(j // k_size, []).append(j)
-            for k, js in by_chunk.items():
-                m = min(k_size, total - k * k_size)
-                task = ChunkTask(rec.uuid, k, cfg.root_seed, m, ec.model_code, ec.model_version,
-                                 entry.plugin_sha256 or "", ec.settings, tuple(Quantity), 1.0, ec.ordered_inputs, chol)
-                x = chunk_inputs(task, self._ctx.registry)
-                for j in js:
-                    rows[j] = x[j - k * k_size]
-        elif cfg.kind == RunKind.SOBOL:
-            design = make_sobol_design(entry.model, ec.inputs, 2**cfg.sobol_log2_n,
-                                       aux_generator(cfg.root_seed, AuxStream.SOBOL_DESIGN),
-                                       self._ctx.registry.distributions)
-            for j in indices:
-                rows[j] = design.rows(j, j + 1)[0]
+        _check_indices(indices, rec.n_completed)
+        entry = self._ctx.registry.model(exp.config.model_code)
+        if rec.config.kind == RunKind.MONTE_CARLO:
+            rows = self._mc_rows(rec, exp.config, entry.plugin_sha256 or "", indices)
         else:
-            matrix = oat_design(entry.model, ec.inputs, self._ctx.registry.distributions)
-            for j in indices:
-                rows[j] = matrix[j]
+            rows = self._design_rows(rec, exp.config, entry.model, indices)
         x_sel = np.vstack([rows[j] for j in indices])
-        trajectories = entry.model.trajectories(x_sel, ec.settings, time_step_s, MAX_BUNDLE_POINTS)
+        trajectories = entry.model.trajectories(x_sel, exp.config.settings, time_step_s, MAX_BUNDLE_POINTS)
         return list(zip(indices, trajectories, strict=True))
+
+    def _design_rows(self, rec: RunRecord, ec: ExperimentConfig, model: TrajectoryModel,
+                     indices: Sequence[int]) -> dict[int, FloatArray]:
+        """Рядки детермінованого плану: Соболя (A, B, AB_i за seed) або one-at-a-time."""
+        dists = self._ctx.registry.distributions
+        if rec.config.kind == RunKind.SOBOL:
+            design = make_sobol_design(model, ec.inputs, 2**rec.config.sobol_log2_n,
+                                       aux_generator(rec.config.root_seed, AuxStream.SOBOL_DESIGN), dists)
+            return {j: design.rows(j, j + 1)[0] for j in indices}
+        matrix = oat_design(model, ec.inputs, dists)
+        return {j: matrix[j] for j in indices}
+
+    def _mc_rows(self, rec: RunRecord, ec: ExperimentConfig, plugin_sha256: str,
+                 indices: Sequence[int]) -> dict[int, FloatArray]:
+        """Вхідні вектори елементів j вибірки Монте-Карло: чанк k = j // K генерується заново за seed."""
+        k_size = rec.config.chunk_size
+        chol = cholesky_for(ec.inputs, ec.correlations)
+        by_chunk: dict[int, list[int]] = {}
+        for j in indices:
+            by_chunk.setdefault(j // k_size, []).append(j)
+        rows: dict[int, FloatArray] = {}
+        for k, js in by_chunk.items():
+            m = min(k_size, rec.n_completed - k * k_size)
+            task = ChunkTask(rec.uuid, k, rec.config.root_seed, m, ec.model_code, ec.model_version, plugin_sha256,
+                             ec.settings, tuple(Quantity), 1.0, ec.ordered_inputs, chol)
+            x = chunk_inputs(task, self._ctx.registry)
+            rows.update({j: x[j - k * k_size] for j in js})
+        return rows
+
+
+def _check_indices(indices: Sequence[int], total: int) -> None:
+    bad = [i for i in indices if i >= total]
+    if bad:
+        raise invalid_argument("sample_indices", f"index {bad[0]} is out of range [0; {total - 1}]",
+                               reason="SAMPLE_INDEX_OUT_OF_RANGE")
+
+
+def _keep[T](items: list[T], keep: set[Quantity], key: Callable[[T], Quantity]) -> list[T]:
+    return [it for it in items if key(it) in keep]
+
+
+def _filter_results(res: RunResults, keep: set[Quantity]) -> RunResults:
+    """Лише вибрані вихідні величини (GetRunResult.quantities); еліпси — за наявності x і z падіння."""
+    first = itemgetter(0)
+    res.statistics = {q: s for q, s in res.statistics.items() if q in keep}
+    res.intervals = _keep(res.intervals, keep, first)
+    res.normality = _keep(res.normality, keep, first)
+    res.sensitivity = _keep(res.sensitivity, keep, first)
+    res.convergence = _keep(res.convergence, keep, first)
+    res.gum = _keep(res.gum, keep, attrgetter("quantity"))
+    if not keep & {Quantity.IMPACT_X, Quantity.IMPACT_Z}:
+        res.ellipses = []
+    return res
 
 
 class ValidateAgainstGumUseCase:

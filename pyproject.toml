@@ -33,6 +33,7 @@ dev = [
     "import-linter>=2.1",
     "bandit>=1.7",
     "grpcio-tools>=1.70",
+    "radon>=6.0",
 ]
 
 [project.scripts]
@@ -83,7 +84,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 12
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "C90", "B017"]
@@ -92,7 +93,8 @@ max-complexity = 12
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src"
-packages = ["mcunc.domain"]
+packages = ["mcunc"]
+exclude = ["src/mcunc/v1/", "src/buf/"]
 strict = true
 warn_unused_ignores = false
 ignore_missing_imports = true

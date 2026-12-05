@@ -118,6 +118,43 @@ def plan_next(
     return True, None, min(c_max, max(c_plan + 1, c_new))
 
 
+@dataclass
+class _RunState:
+    """Стан алгоритму A1 для одного запуску: план чанків, вікно поданих, агреговані результати."""
+
+    plan: CoordinatorPlan
+    c_plan: int
+    c_max: int
+    k: int = 0
+    pending: dict[Ticket, tuple[int, float]] = field(default_factory=dict)
+    done: dict[int, ChunkOutcome] = field(default_factory=dict)
+    n_ok: int = 0
+    n_f: int = 0
+
+    @classmethod
+    def start(cls, plan: CoordinatorPlan) -> _RunState:
+        n_start = plan.n_max if plan.adaptive is None else min(plan.pilot_n, plan.n_max)
+        return cls(plan, math.ceil(n_start / plan.chunk_size), math.ceil(plan.n_max / plan.chunk_size))
+
+    def progress(self) -> RunProgress:
+        return RunProgress(len(self.done), self.c_plan, self.c_max, self.n_ok + self.n_f, self.n_f)
+
+    def result(self, status: RunStatus, reason: FailureReason | None = None, detail: str = "") -> CoordinatorResult:
+        return CoordinatorResult(status, reason, [], self.n_ok, self.n_f, self.c_plan, self.c_max, None, detail)
+
+    def failure_rate_exceeded(self, min_total: int) -> str | None:
+        total = self.n_ok + self.n_f
+        if total >= min_total and total > 0 and self.n_f / total > self.plan.failure_threshold:
+            return f"failure rate {self.n_f / total:.4f} > {self.plan.failure_threshold}"
+        return None
+
+    def overdue_chunk(self, now: float) -> int | None:
+        for chunk_index, submitted in self.pending.values():
+            if now - submitted > self.plan.chunk_timeout_s:
+                return chunk_index
+        return None
+
+
 class MonteCarloCoordinator:
     def __init__(
         self,
@@ -135,72 +172,62 @@ class MonteCarloCoordinator:
         if self._on_progress is not None:
             self._on_progress(progress)
 
-    def run(self, plan: CoordinatorPlan, cancel: CancelToken) -> CoordinatorResult:  # noqa: C901 - кроки A1
-        k_size = plan.chunk_size
-        c_max = math.ceil(plan.n_max / k_size)
-        n_start = plan.n_max if plan.adaptive is None else min(plan.pilot_n, plan.n_max)
-        c_plan = math.ceil(n_start / k_size)
-        window = 2 * max(1, plan.workers)
-        k = 0
-        pending: dict[Ticket, tuple[int, float]] = {}
-        done_chunks: dict[int, ChunkOutcome] = {}
-        n_ok = n_f = 0
+    def _fail(self, st: _RunState, reason: FailureReason, detail: str) -> CoordinatorResult:
+        self._executor.abort()
+        return st.result(RunStatus.FAILED, reason, detail)
+
+    def _submit_window(self, st: _RunState) -> None:
+        """Крок 2: подання чанків, доки в роботі менше W = 2P."""
+        window = 2 * max(1, st.plan.workers)
+        while st.k < st.c_plan and len(st.pending) < window:
+            m = min(st.plan.chunk_size, st.plan.n_max - st.k * st.plan.chunk_size)
+            st.pending[self._executor.submit(st.plan.task_factory(st.k, m))] = (st.k, self._clock())
+            st.k += 1
+
+    def _collect(self, st: _RunState, finished: list[tuple[Ticket, ChunkOutcome | ExecutorFailure]]
+                 ) -> CoordinatorResult | None:
+        """Кроки 5–6: аварія робочого процесу (EC-02), агрегація за індексом, рання перевірка φ."""
+        for ticket, outcome in finished:
+            chunk_index, _ = st.pending.pop(ticket)
+            if isinstance(outcome, ExecutorFailure):
+                return self._fail(st, outcome.reason, f"chunk {chunk_index}: {outcome.detail}")
+            st.done[chunk_index] = outcome
+            st.n_ok += outcome.n_values - outcome.n_failed
+            st.n_f += outcome.n_failed
+            self._publish(st.progress())
+            exceeded = st.failure_rate_exceeded(st.plan.early_check_n)
+            if exceeded:
+                return self._fail(st, FailureReason.FAILURE_RATE_EXCEEDED, exceeded)
+        return None
+
+    def run(self, plan: CoordinatorPlan, cancel: CancelToken) -> CoordinatorResult:
+        st = _RunState.start(plan)
         target_reached: bool | None = None
-
-        def progress() -> RunProgress:
-            return RunProgress(len(done_chunks), c_plan, c_max, n_ok + n_f, n_f)
-
-        def fail(reason: FailureReason, detail: str) -> CoordinatorResult:
-            self._executor.abort()
-            return CoordinatorResult(RunStatus.FAILED, reason, [], n_ok, n_f, c_plan, c_max, None, detail)
-
-        self._publish(progress())
+        self._publish(st.progress())
         while True:
-            # Крок 2: подання чанків у вікні W = 2P
-            while k < c_plan and len(pending) < window:
-                m = min(k_size, plan.n_max - k * k_size)
-                ticket = self._executor.submit(plan.task_factory(k, m))
-                pending[ticket] = (k, self._clock())
-                k += 1
+            self._submit_window(st)
             # Кроки 3, 7: усі заплановані чанки завершено -> A1.1
-            if not pending:
-                changed, reached, c_plan = plan_next(done_chunks, c_plan, c_max, k_size, plan.adaptive)
-                if changed:
-                    self._publish(progress())
-                    continue
-                target_reached = reached
-                break
-            finished = self._executor.wait_any(list(pending), self._wait_s)
-            # Крок 4: скасування (EC-01)
-            if cancel.is_set():
+            if not st.pending:
+                changed, target_reached, st.c_plan = plan_next(st.done, st.c_plan, st.c_max, plan.chunk_size,
+                                                               plan.adaptive)
+                if not changed:
+                    break
+                self._publish(st.progress())
+                continue
+            finished = self._executor.wait_any(list(st.pending), self._wait_s)
+            if cancel.is_set():  # Крок 4: скасування (EC-01)
                 self._executor.abort()
-                return CoordinatorResult(RunStatus.CANCELLED, None, [], n_ok, n_f, c_plan, c_max, None,
-                                         "cancelled by user")
-            for ticket, outcome in finished:
-                chunk_index, _ = pending.pop(ticket)
-                # Крок 5: аварія робочого процесу (EC-02)
-                if isinstance(outcome, ExecutorFailure):
-                    return fail(outcome.reason, f"chunk {chunk_index}: {outcome.detail}")
-                # Крок 6: агрегація за індексом
-                done_chunks[chunk_index] = outcome
-                n_ok += outcome.n_values - outcome.n_failed
-                n_f += outcome.n_failed
-                self._publish(progress())
-                total = n_ok + n_f
-                if total >= plan.early_check_n and n_f / total > plan.failure_threshold:
-                    return fail(FailureReason.FAILURE_RATE_EXCEEDED,
-                                f"failure rate {n_f / total:.4f} > {plan.failure_threshold}")
-            # Крок 5: тайм-аут чанка (EC-03)
-            now = self._clock()
-            for chunk_index, submitted in pending.values():
-                if now - submitted > plan.chunk_timeout_s:
-                    return fail(FailureReason.CHUNK_TIMEOUT,
-                                f"chunk {chunk_index} exceeded {plan.chunk_timeout_s} s")
-
-        # Крок 8
-        total = n_ok + n_f
-        if total > 0 and n_f / total > plan.failure_threshold:
-            return fail(FailureReason.FAILURE_RATE_EXCEEDED,
-                        f"failure rate {n_f / total:.4f} > {plan.failure_threshold}")
-        ordered = [done_chunks[i] for i in range(c_plan)]
-        return CoordinatorResult(RunStatus.SUCCEEDED, None, ordered, n_ok, n_f, c_plan, c_max, target_reached)
+                return st.result(RunStatus.CANCELLED, None, "cancelled by user")
+            failed = self._collect(st, finished)
+            if failed is not None:
+                return failed
+            overdue = st.overdue_chunk(self._clock())  # Крок 5: тайм-аут чанка (EC-03)
+            if overdue is not None:
+                return self._fail(st, FailureReason.CHUNK_TIMEOUT,
+                                  f"chunk {overdue} exceeded {plan.chunk_timeout_s} s")
+        exceeded = st.failure_rate_exceeded(0)  # Крок 8
+        if exceeded:
+            return self._fail(st, FailureReason.FAILURE_RATE_EXCEEDED, exceeded)
+        ordered = [st.done[i] for i in range(st.c_plan)]
+        return CoordinatorResult(RunStatus.SUCCEEDED, None, ordered, st.n_ok, st.n_f, st.c_plan, st.c_max,
+                                 target_reached)

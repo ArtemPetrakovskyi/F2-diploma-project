@@ -46,6 +46,16 @@ def inspections() -> dict[str, str]:
     return {req: item["method"] for req, item in data.get("inspection", {}).items()}
 
 
+def matrix(reqs: list[str], tests: dict[str, list[str]], insp: dict[str, str]) -> tuple[str, list[str]]:
+    """Підсумок і рядки таблиці Markdown «вимога → тести → інспекція»."""
+    rows = ["| Вимога | Автоматизовані тести | Інспекція / конвеєр |", "| --- | --- | --- |"]
+    rows += [f"| {r} | {'<br>'.join(f'`{x}`' for x in tests.get(r, [])) or '—'} | {insp.get(r, '—')} |" for r in reqs]
+    covered = sum(1 for r in reqs if r in tests or r in insp)
+    summary = (f"Вимог: {len(reqs)}; мають автоматизований тест: {sum(1 for r in reqs if r in tests)}; "
+               f"мають перевірку (тест або інспекцію): {covered} ({100 * covered / len(reqs):.0f} %)")
+    return summary, rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--markdown", type=Path, help="записати матрицю трасування у файл Markdown")
@@ -55,13 +65,7 @@ def main() -> int:
     insp = inspections()
     unknown = sorted(set(tests) - set(reqs))
     missing = [r for r in reqs if r not in tests and r not in insp]
-    rows = ["| Вимога | Автоматизовані тести | Інспекція / конвеєр |", "| --- | --- | --- |"]
-    for r in reqs:
-        t = "<br>".join(f"`{x}`" for x in tests.get(r, [])) or "—"
-        rows.append(f"| {r} | {t} | {insp.get(r, '—')} |")
-    covered = len(reqs) - len(missing)
-    summary = (f"Вимог: {len(reqs)}; мають автоматизований тест: {sum(1 for r in reqs if r in tests)}; "
-               f"мають перевірку (тест або інспекцію): {covered} ({100 * covered / len(reqs):.0f} %)")
+    summary, rows = matrix(reqs, tests, insp)
     print(summary)
     if args.markdown:
         header = ("# Матриця трасування вимог SRS → перевірки\n\n"
@@ -71,8 +75,7 @@ def main() -> int:
         print("Маркери з невідомими ID:", ", ".join(unknown))
     if missing:
         print("Без перевірки:", ", ".join(missing))
-        return 1
-    return 1 if unknown else 0
+    return 1 if missing or unknown else 0
 
 
 if __name__ == "__main__":

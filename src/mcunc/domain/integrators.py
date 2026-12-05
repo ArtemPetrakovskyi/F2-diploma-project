@@ -225,7 +225,119 @@ def integrate(
     raise ValueError(f"unknown integrator {integ.method}")
 
 
-def _integrate(  # noqa: C901 - один цикл алгоритму A2 зі спільною обробкою подій для RK4 і DOPRI5
+@dataclass
+class _Front:
+    """Активні траєкторії циклу A2: стовпці стану, час, крок, поточний максимум висоти, параметри."""
+
+    active: NDArray[np.int64]
+    s: FloatArray
+    t: FloatArray
+    h: FloatArray
+    hmax: FloatArray
+    p: dict[str, FloatArray]
+    k1: FloatArray | None
+
+    def advance(self, st: _Step) -> None:
+        """Прийняті кроки зсувають стан і час; для DOPRI5 оновлюється FSAL-похідна k1."""
+        self.s = np.where(st.accept, st.s1, self.s)
+        self.t = np.where(st.accept, self.t + self.h, self.t)
+        if st.k_next is not None and self.k1 is not None:
+            self.k1 = np.where(st.accept, st.k_next, self.k1)
+        self.h = st.h_next
+
+    def drop(self, done: NDArray[np.bool_]) -> None:
+        """Компакція: завершені траєкторії вилучаються з активної множини."""
+        if not done.any():
+            return
+        keep = ~done
+        self.active = self.active[keep]
+        self.s = self.s[:, keep]
+        self.t = self.t[keep]
+        self.h = self.h[keep]
+        self.hmax = self.hmax[keep]
+        self.p = {k: v[keep] for k, v in self.p.items()}
+        if self.k1 is not None:
+            self.k1 = self.k1[:, keep]
+
+
+@dataclass
+class _Step:
+    """Пробний крок: новий стан, ознаки прийняття і відмови, наступний крок і FSAL-похідна."""
+
+    s1: FloatArray
+    accept: NDArray[np.bool_]
+    fail: NDArray[np.bool_]
+    h_next: FloatArray
+    k_next: FloatArray | None
+
+
+def _try_step(rhs: Rhs, front: _Front, tol: tuple[float, float] | None) -> _Step:
+    if tol is None:
+        s1 = rk4_step(rhs, front.s, front.p, float(front.h[0]) if front.h.size else 0.0)
+        finite = np.isfinite(s1).all(axis=0)
+        return _Step(s1, finite, ~finite, front.h, None)
+    assert front.k1 is not None
+    s1, k7, err = dopri5_step(rhs, front.s, front.p, front.h, front.k1, tol[0], tol[1])
+    finite = np.isfinite(s1).all(axis=0) & np.isfinite(err)
+    accept = finite & (err <= 1.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fac = np.where(err > 0, 0.9 * np.power(err, -0.2), 5.0)
+    fac = np.where(finite, np.clip(fac, 0.2, 5.0), 0.2)
+    h_next = np.minimum(front.h * fac, DOPRI_H_MAX)
+    return _Step(s1, accept, ~accept & (h_next < DOPRI_H_MIN), h_next, k7)
+
+
+def _update_apex(front: _Front, st: _Step) -> None:
+    """Максимальна висота з уточненням вершини поліномом Ерміта на кроці, де v_y змінює знак."""
+    s, s1, h = front.s, st.s1, front.h
+    front.hmax = np.where(st.accept, np.maximum(front.hmax, s1[1]), front.hmax)
+    apex = st.accept & (s[4] > 0) & (s1[4] <= 0)
+    if apex.any():
+        hh = h[apex]
+        refined = _hermite_apex(s[1, apex], hh * s[4, apex], s1[1, apex], hh * s1[4, apex])
+        front.hmax[apex] = np.maximum(front.hmax[apex], refined)
+
+
+def _record_impacts(
+    res: IntegrationResult, front: _Front, st: _Step, cross: NDArray[np.bool_], y_imp: float, sampler: _Sampler | None
+) -> FloatArray:
+    """Точка, час і максимальна висота для траєкторій, що перетнули площину падіння на цьому кроці.
+
+    Повертає частку кроку α ∈ (0, 1] до кінця руху кожної активної траєкторії (1 — без падіння).
+    """
+    alpha_end = np.ones(front.active.size)
+    if not cross.any():
+        return alpha_end
+    s, s1, hc = front.s[:, cross], st.s1[:, cross], front.h[cross]
+    a = hermite_root(s[1], hc * s[4], s1[1], hc * s1[4], y_imp)
+    alpha_end[cross] = a
+    xi = hermite(s[0], hc * s[3], s1[0], hc * s1[3], a)
+    zi = hermite(s[2], hc * s[5], s1[2], hc * s1[5], a)
+    gidx = front.active[cross]
+    t_cross = front.t[cross]
+    res.impact_x_m[gidx] = xi
+    res.impact_z_m[gidx] = zi
+    res.range_m[gidx] = np.sqrt(xi * xi + zi * zi)
+    res.time_s[gidx] = t_cross + a * hc
+    res.max_height_m[gidx] = front.hmax[cross]
+    if sampler is not None:
+        sampler.step(gidx, t_cross, hc, s, s1, a, np.ones(gidx.size, dtype=bool))
+        sampler.add(gidx, t_cross + a * hc, xi, np.full(gidx.size, y_imp), zi)
+    return alpha_end
+
+
+def _finalize(res: IntegrationResult, unfinished: NDArray[np.int64], sampler: _Sampler | None) -> IntegrationResult:
+    if unfinished.size:
+        res.failed[unfinished] = True  # ліміт кроків (EC-08)
+    if res.failed.any():
+        for arr in (res.range_m, res.time_s, res.max_height_m, res.impact_x_m, res.impact_z_m):
+            arr[res.failed] = np.nan
+    if sampler is not None:
+        res.samples = sampler.collect()
+    return res
+
+
+def _integrate(
     rhs: Rhs,
     s0: FloatArray,
     params: Params,
@@ -238,104 +350,32 @@ def _integrate(  # noqa: C901 - один цикл алгоритму A2 зі с�
     m = s0.shape[1]
     res = IntegrationResult.empty(m)
     y_imp = float(settings.impact_height_m)
-    active: NDArray[np.int64] = np.arange(m, dtype=np.int64)
     s = np.array(s0, dtype=np.float64, copy=True)
     p = {k: np.asarray(v, dtype=np.float64) for k, v in params.items()}
-    hmax = s[1].copy()
-    t = np.zeros(m)
-    adaptive = tol is not None
-    h = np.full(m, DOPRI_H0 if adaptive else float(step or 0.0))
-    k1 = rhs(s, p) if adaptive else None
+    front = _Front(np.arange(m, dtype=np.int64), s, np.zeros(m), np.full(m, DOPRI_H0 if tol else float(step or 0.0)),
+                   s[1].copy(), p, rhs(s, p) if tol else None)
     sampler = _Sampler(sample_dt, max_points) if sample_dt else None
     if sampler is not None:
-        sampler.add(active.copy(), np.zeros(m), s[0].copy(), s[1].copy(), s[2].copy())
-
+        sampler.add(front.active.copy(), np.zeros(m), s[0].copy(), s[1].copy(), s[2].copy())
     steps = 0
-    while active.size and steps < settings.max_steps:
-        if tol is None:
-            s1 = rk4_step(rhs, s, p, float(h[0]) if h.size else 0.0)
-            finite = np.isfinite(s1).all(axis=0)
-            accept = finite
-            too_small = np.zeros(active.size, dtype=bool)
-            h_next = h
-            k_next = None
-        else:
-            assert k1 is not None
-            s1, k7, err = dopri5_step(rhs, s, p, h, k1, tol[0], tol[1])
-            finite = np.isfinite(s1).all(axis=0) & np.isfinite(err)
-            accept = finite & (err <= 1.0)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                fac = np.where(err > 0, 0.9 * np.power(err, -0.2), 5.0)
-            fac = np.where(finite, np.clip(fac, 0.2, 5.0), 0.2)
-            h_next = np.minimum(h * fac, DOPRI_H_MAX)
-            too_small = ~accept & (h_next < DOPRI_H_MIN)
-            k_next = k7
-
-        y0, y1 = s[1], s1[1]
-        vy0, vy1 = s[4], s1[4]
-        # Максимальна висота (з уточненням вершини поліномом Ерміта)
-        hmax = np.where(accept, np.maximum(hmax, y1), hmax)
-        apex = accept & (vy0 > 0) & (vy1 <= 0)
-        if apex.any():
-            hh = h[apex]
-            hmax[apex] = np.maximum(
-                hmax[apex], _hermite_apex(y0[apex], hh * vy0[apex], y1[apex], hh * vy1[apex])
-            )
-        cross = accept & (y0 >= y_imp) & (y1 < y_imp)
+    while front.active.size and steps < settings.max_steps:
+        st = _try_step(rhs, front, tol)
+        _update_apex(front, st)
+        y0, y1 = front.s[1], st.s1[1]
+        cross = st.accept & (y0 >= y_imp) & (y1 < y_imp)
         # Тіло нижче площини падіння рухається вниз: площини не досягне (EC-08, рання ознака)
-        sink = accept & ~cross & (y1 < y_imp) & (vy1 <= 0)
-        nonfinite_fail = ~finite if tol is None else too_small
-        alpha_end = np.ones(active.size)
-        if cross.any():
-            hc = h[cross]
-            a = hermite_root(y0[cross], hc * vy0[cross], y1[cross], hc * vy1[cross], y_imp)
-            alpha_end[cross] = a
-            xi = hermite(s[0, cross], hc * s[3, cross], s1[0, cross], hc * s1[3, cross], a)
-            zi = hermite(s[2, cross], hc * s[5, cross], s1[2, cross], hc * s1[5, cross], a)
-            gidx = active[cross]
-            res.impact_x_m[gidx] = xi
-            res.impact_z_m[gidx] = zi
-            res.range_m[gidx] = np.sqrt(xi * xi + zi * zi)
-            res.time_s[gidx] = t[cross] + a * hc
-            res.max_height_m[gidx] = hmax[cross]
-            if sampler is not None:
-                sampler.step(gidx, t[cross], hc, s[:, cross], s1[:, cross], a, np.ones(gidx.size, dtype=bool))
-                sampler.add(gidx, t[cross] + a * hc, xi, np.full(gidx.size, y_imp), zi)
+        sink = st.accept & ~cross & (y1 < y_imp) & (st.s1[4] <= 0)
+        alpha_end = _record_impacts(res, front, st, cross, y_imp, sampler)
         if sampler is not None:
-            moving = accept & ~cross
-            sampler.step(active[moving], t[moving], h[moving], s[:, moving], s1[:, moving],
-                         alpha_end[moving], np.zeros(int(moving.sum()), dtype=bool))
-        fail_now = nonfinite_fail | sink
-        if fail_now.any():
-            res.failed[active[fail_now]] = True
-
-        # Прийняті кроки
-        s = np.where(accept, s1, s)
-        t = np.where(accept, t + h, t)
-        if k_next is not None and k1 is not None:
-            k1 = np.where(accept, k_next, k1)
-        h = h_next
-        done = cross | fail_now
-        if done.any():
-            keep = ~done
-            active = active[keep]
-            s = s[:, keep]
-            t = t[keep]
-            h = h[keep]
-            hmax = hmax[keep]
-            p = {k: v[keep] for k, v in p.items()}
-            if k1 is not None:
-                k1 = k1[:, keep]
+            mv = st.accept & ~cross
+            sampler.step(front.active[mv], front.t[mv], front.h[mv], front.s[:, mv], st.s1[:, mv], alpha_end[mv],
+                         np.zeros(int(mv.sum()), dtype=bool))
+        fail_now = st.fail | sink
+        res.failed[front.active[fail_now]] = True
+        front.advance(st)
+        front.drop(cross | fail_now)
         steps += 1
-
-    if active.size:
-        res.failed[active] = True  # ліміт кроків (EC-08)
-    if res.failed.any():
-        for arr in (res.range_m, res.time_s, res.max_height_m, res.impact_x_m, res.impact_z_m):
-            arr[res.failed] = np.nan
-    if sampler is not None:
-        res.samples = sampler.collect()
-    return res
+    return _finalize(res, front.active, sampler)
 
 
 def initial_state(v0: FloatArray, elevation_deg: FloatArray, azimuth_deg: FloatArray) -> FloatArray:

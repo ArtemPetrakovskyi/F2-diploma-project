@@ -49,6 +49,55 @@ class GumResult:
     model_evaluations: int = 0
 
 
+@dataclass
+class _DifferenceDesign:
+    """Точки центральних різниць: рядок x̂, далі пари x̂ ± h_i e_i для величин з u_i > 0."""
+
+    rows: list[FloatArray]
+    row_of: list[int]  # індекс рядка «+» для величини i або −1, якщо u_i = 0
+    steps: list[float]
+
+    def coefficients(self, y: FloatArray) -> FloatArray:
+        c = np.zeros(len(self.row_of))
+        for i, row in enumerate(self.row_of):
+            if row >= 0:
+                c[i] = (y[row] - y[row + 1]) / (2.0 * self.steps[i])
+        return c
+
+
+def _difference_design(moments: Sequence[tuple[float, float, tuple[float, float]]]) -> _DifferenceDesign:
+    """Крок 1 A3: h_i = min(κ·u_i, dist_i / 2), де dist_i — відстань від x̂_i до межі носія."""
+    xhat = np.array([m[0] for m in moments])
+    design = _DifferenceDesign([xhat.copy()], [], [])
+    for i, (mean, ui, (lo, hi)) in enumerate(moments):
+        if ui == 0.0:
+            design.row_of.append(-1)
+            design.steps.append(0.0)
+            continue
+        dist = min(mean - lo, hi - mean)
+        h = min(KAPPA * ui, dist / 2.0) if math.isfinite(dist) else KAPPA * ui
+        plus, minus = xhat.copy(), xhat.copy()
+        plus[i] += h
+        minus[i] -= h
+        design.row_of.append(len(design.rows))
+        design.steps.append(h)
+        design.rows.extend([plus, minus])
+    return design
+
+
+def _correlation_matrix(ordered: Sequence[InputSpec], correlations: Sequence[CorrelationSpec]) -> FloatArray:
+    """Кореляційна матриця всіх величин (сталі мають u = 0, тому їхні рядки не впливають на u_GUM)."""
+    r = np.eye(len(ordered))
+    pos = {q.ordinal: k for k, q in enumerate(ordered)}
+    for corr in correlations:
+        r[pos[corr.i], pos[corr.j]] = r[pos[corr.j], pos[corr.i]] = corr.rho
+    return r
+
+
+def _ratio(num: float, u_mc: float) -> float | None:
+    return num / u_mc if u_mc > 0 else None
+
+
 def validate_against_gum(
     model: TrajectoryModel,
     inputs: Sequence[InputSpec],
@@ -59,58 +108,30 @@ def validate_against_gum(
     distributions: Mapping[str, DistributionStrategy] | None = None,
 ) -> GumResult:
     ordered = sorted(inputs, key=lambda q: q.ordinal)
-    d = len(ordered)
     moments = [input_moments(q, distributions) for q in ordered]
-    xhat = np.array([m[0] for m in moments])
     u = np.array([m[1] for m in moments])
-    # Крок 1: точки різниць
-    rows = [xhat.copy()]
-    row_of: list[int] = []
-    steps: list[float] = []
-    for i, (mean, ui, (lo, hi)) in enumerate(moments):
-        if ui == 0.0:
-            row_of.append(-1)
-            steps.append(0.0)
-            continue
-        dist = min(mean - lo, hi - mean)
-        h = min(KAPPA * ui, dist / 2.0) if math.isfinite(dist) else KAPPA * ui
-        plus, minus = xhat.copy(), xhat.copy()
-        plus[i] += h
-        minus[i] -= h
-        row_of.append(len(rows))
-        steps.append(h)
-        rows.extend([plus, minus])
-    # Крок 2: одне пакетне обчислення
-    xm = assemble_model_inputs(model, [q.code for q in ordered], np.vstack(rows))
+    design = _difference_design(moments)
+    # Крок 2: одне пакетне обчислення 2·d_r + 1 траєкторій
+    xm = assemble_model_inputs(model, [q.code for q in ordered], np.vstack(design.rows))
     out = model.evaluate(xm, settings)
-    # Крок 3
+    # Крок 3: будь-яка невдала траєкторія робить похідні невизначеними
     if out.n_failed > 0:
-        raise DerivativeFailedError(f"{out.n_failed} of {len(rows)} finite-difference evaluations failed")
-    # Кореляційна матриця всіх величин (сталі мають u = 0, тому їхні рядки не впливають)
-    r = np.eye(d)
-    pos = {q.ordinal: k for k, q in enumerate(ordered)}
-    for corr in correlations:
-        r[pos[corr.i], pos[corr.j]] = r[pos[corr.j], pos[corr.i]] = corr.rho
+        raise DerivativeFailedError(f"{out.n_failed} of {len(design.rows)} finite-difference evaluations failed")
+    r = _correlation_matrix(ordered, correlations)
     reference = m1_reference(model, ordered, correlations, settings)
-    result = GumResult([], {}, len(rows))
+    n_eval = len(design.rows)
+    result = GumResult([], {}, n_eval)
     for q in Quantity:
-        y = out.values[q]
-        c = np.zeros(d)
-        for i in range(d):
-            if row_of[i] >= 0:
-                c[i] = (y[row_of[i]] - y[row_of[i] + 1]) / (2.0 * steps[i])
+        c = design.coefficients(out.values[q])
         cu = c * u
         u_gum = math.sqrt(max(float(cu @ r @ cu), 0.0))
         u_mc = float(mc_std[q])
-        y0 = float(y[0])
-        rel = abs(u_mc - u_gum) / u_mc if u_mc > 0 else None
-        shift = abs(float(mc_mean[q]) - y0) / u_mc if u_mc > 0 else None
-        ref = reference.get(q)
-        result.quantities.append(
-            GumQuantityResult(q, y0, u_gum, u_mc, rel, shift, ref[0] if ref else None, ref[1] if ref else None,
-                              len(rows))
-        )
-        result.coefficients[q] = {ordered[i].ordinal: float(c[i]) for i in range(d) if row_of[i] >= 0}
+        y0 = float(out.values[q][0])
+        ref = reference.get(q, (None, None))
+        result.quantities.append(GumQuantityResult(
+            q, y0, u_gum, u_mc, _ratio(abs(u_mc - u_gum), u_mc), _ratio(abs(float(mc_mean[q]) - y0), u_mc),
+            ref[0], ref[1], n_eval))
+        result.coefficients[q] = {ordered[i].ordinal: float(c[i]) for i, row in enumerate(design.row_of) if row >= 0}
     return result
 
 

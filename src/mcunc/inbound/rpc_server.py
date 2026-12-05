@@ -21,7 +21,7 @@ from typing import IO, Any
 from google.protobuf import json_format
 from google.protobuf.message import Message
 
-from mcunc.application.mapping import progress_to_proto, timestamp
+from mcunc.application.mapping import enum, progress_to_proto, timestamp
 from mcunc.application.progress import RunEvent, Subscription
 from mcunc.bootstrap.composition import Engine
 from mcunc.domain.errors import McuncError, StatusCode
@@ -92,7 +92,7 @@ class PollingPipeReader:
         import _winapi  # type: ignore[import-not-found]
         import msvcrt
 
-        self._winapi = _winapi
+        self._winapi: Any = _winapi
         self._fd = fd
         self._handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined]
         self._buf = b""
@@ -142,12 +142,23 @@ def _error(id_: Any, code: int, message: str, reason: str | None = None) -> dict
 
 
 def event_to_dict(event: RunEvent) -> dict[str, Any]:
-    msg = pb.RunEvent(run=event.run, status=int(event.status))
+    msg = pb.RunEvent(run=event.run, status=enum(event.status))
     progress_to_proto(event.progress, msg.progress)
     ts = timestamp(event.event_time)
     if ts is not None:
         msg.event_time.CopyFrom(ts)
-    return json_format.MessageToDict(msg)
+    result: dict[str, Any] = json_format.MessageToDict(msg)
+    return result
+
+
+def _envelope_error(obj: object) -> dict[str, Any] | None:
+    """Конверт JSON-RPC 2.0: об'єкт з jsonrpc = "2.0", рядком method і допустимим id (або без id)."""
+    if not isinstance(obj, dict) or obj.get("jsonrpc") != "2.0" or not isinstance(obj.get("method"), str):
+        id_ = obj.get("id") if isinstance(obj, dict) and _valid_id(obj.get("id")) else None
+        return _error(id_, -32600, "Invalid Request")
+    if "id" in obj and not _valid_id(obj["id"]):
+        return _error(None, -32600, "Invalid Request: bad id")
+    return None
 
 
 class RpcServer:
@@ -187,11 +198,9 @@ class RpcServer:
             obj = parse_frame(line)
         except _JsonRejected as exc:
             return _error(None, -32700, f"Parse error: {exc}")
-        if not isinstance(obj, dict) or obj.get("jsonrpc") != "2.0" or not isinstance(obj.get("method"), str):
-            id_ = obj.get("id") if isinstance(obj, dict) and _valid_id(obj.get("id")) else None
-            return _error(id_, -32600, "Invalid Request")
-        if "id" in obj and not _valid_id(obj["id"]):
-            return _error(None, -32600, "Invalid Request: bad id")
+        invalid = _envelope_error(obj)
+        if invalid is not None:
+            return invalid
         params = obj.get("params", {})
         if not isinstance(params, dict):
             return _error(obj.get("id"), -32602, "Invalid params: by-name object expected")

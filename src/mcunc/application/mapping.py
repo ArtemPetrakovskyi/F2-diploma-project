@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import numpy as np
 from google.protobuf import timestamp_pb2
@@ -43,6 +44,11 @@ DISTRIBUTION_FIELDS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     "empirical": ("EMPIRICAL", ()),
 }
 DB_TO_FIELD = {db: name for name, (db, _) in DISTRIBUTION_FIELDS.items()}
+
+
+def enum(value: int) -> Any:
+    """Значення enum proto3 як int: згенеровані .pyi типізують enum окремими класами, а runtime приймає int."""
+    return int(value)
 
 
 def timestamp(iso: str | None) -> timestamp_pb2.Timestamp | None:
@@ -224,27 +230,35 @@ def progress_to_proto(progress: RunProgress, out: pb.RunProgress) -> None:
     out.fraction = progress.fraction
 
 
-def run_to_proto(rec: RunRecord, progress: RunProgress | None = None) -> pb.Run:
-    cfg = rec.config
-    msg = pb.Run(name=rec.name, kind=int(cfg.kind), root_seed=cfg.root_seed, chunk_size=cfg.chunk_size,
-                 workers=cfg.workers, n_max=cfg.n_max, sobol_log2_n=cfg.sobol_log2_n, status=int(rec.status))
-    if cfg.adaptive is not None:
-        msg.adaptive.quantity = int(cfg.adaptive.quantity)
-        msg.adaptive.target_std_error = cfg.adaptive.target_std_error
-    analysis_to_proto(cfg.analysis, msg.analysis)
+def stored_progress(rec: RunRecord) -> RunProgress:
+    """Прогрес завершеного або збереженого запуску з лічильників БД (без активного координатора)."""
+    k = rec.config.chunk_size
+    chunks = -(-rec.n_planned // k) if k else 0
+    done = -(-rec.n_completed // k) if rec.status == RunStatus.SUCCEEDED else 0
+    return RunProgress(done, chunks, -(-rec.config.n_max // k), rec.n_completed, rec.n_failed)
+
+
+def _run_outcome_to_proto(rec: RunRecord, msg: pb.Run) -> None:
     if rec.failure_reason is not None:
-        msg.failure_reason = int(rec.failure_reason)
-    if progress is None:
-        chunks = -(-rec.n_planned // cfg.chunk_size) if cfg.chunk_size else 0
-        done = -(-rec.n_completed // cfg.chunk_size) if rec.status == RunStatus.SUCCEEDED else 0
-        progress = RunProgress(done, chunks, -(-cfg.n_max // cfg.chunk_size), rec.n_completed, rec.n_failed)
-    progress_to_proto(progress, msg.progress)
+        msg.failure_reason = enum(rec.failure_reason)
     if rec.target_reached is not None:
         msg.target_reached = rec.target_reached
     if rec.reproduces_run_uuid:
         msg.reproduces_run = f"experiments/{rec.experiment_uuid}/runs/{rec.reproduces_run_uuid}"
     if rec.reproduction_match is not None:
         msg.reproduction_match = rec.reproduction_match
+
+
+def run_to_proto(rec: RunRecord, progress: RunProgress | None = None) -> pb.Run:
+    cfg = rec.config
+    msg = pb.Run(name=rec.name, kind=enum(cfg.kind), root_seed=cfg.root_seed, chunk_size=cfg.chunk_size,
+                 workers=cfg.workers, n_max=cfg.n_max, sobol_log2_n=cfg.sobol_log2_n, status=enum(rec.status))
+    if cfg.adaptive is not None:
+        msg.adaptive.quantity = enum(cfg.adaptive.quantity)
+        msg.adaptive.target_std_error = cfg.adaptive.target_std_error
+    analysis_to_proto(cfg.analysis, msg.analysis)
+    progress_to_proto(progress if progress is not None else stored_progress(rec), msg.progress)
+    _run_outcome_to_proto(rec, msg)
     environment_to_proto(rec.environment, msg.environment)
     for field_name, value in (("create_time", rec.created_at), ("start_time", rec.started_at),
                               ("end_time", rec.finished_at)):
@@ -275,7 +289,7 @@ def task_to_proto(task: ChunkTask) -> cpb.ExecuteChunkRequest:
         plugin_sha256=task.plugin_sha256,
         impact_height_m=task.settings.impact_height_m,
         max_steps=task.settings.max_steps,
-        quantities=[int(q) for q in task.quantities],
+        quantities=[enum(q) for q in task.quantities],
         timeout_s=task.timeout_s,
     )
     msg.model.code = task.model_code
@@ -299,7 +313,7 @@ def task_to_proto(task: ChunkTask) -> cpb.ExecuteChunkRequest:
 def task_from_proto(msg: cpb.ExecuteChunkRequest) -> ChunkTask:
     settings = SimulationSettings(integrator_from_proto(msg.integrator), float(msg.impact_height_m),
                                   int(msg.max_steps))
-    common = {
+    common: dict[str, Any] = {
         "run_id": msg.run_id,
         "chunk_index": int(msg.chunk_index),
         "root_seed": int(msg.root_seed),

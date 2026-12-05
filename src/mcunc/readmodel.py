@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 import numpy as np
 
@@ -98,7 +98,9 @@ class ReadModel:
         sql += "ORDER BY r.created_at DESC, r.id DESC LIMIT ?"
         params.append(limit)
         rows = self._conn.execute(sql, params).fetchall()
-        return [RunOverview(*row[:13], None if row[13] is None else bool(row[13]), row[14]) for row in rows]
+        names = [f.name for f in fields(RunOverview)]
+        return [RunOverview(**dict(zip(names, (*row[:13], None if row[13] is None else bool(row[13]), row[14]),
+                                       strict=True))) for row in rows]
 
     def samples(self, run_uuid: str, quantity: str) -> np.ndarray | None:
         rows = self._conn.execute(

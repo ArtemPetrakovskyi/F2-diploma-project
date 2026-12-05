@@ -15,7 +15,13 @@ from google.protobuf.message import Message
 import mcunc
 from mcunc.application.catalog import ExperimentCatalogService
 from mcunc.application.context import EngineContext
-from mcunc.application.mapping import experiment_from_proto, experiment_to_proto, run_config_from_proto, run_to_proto
+from mcunc.application.mapping import (
+    enum,
+    experiment_from_proto,
+    experiment_to_proto,
+    run_config_from_proto,
+    run_to_proto,
+)
 from mcunc.application.ports import RunResults
 from mcunc.application.queries import (
     ExportReportUseCase,
@@ -147,7 +153,7 @@ def build_handlers(ctx: EngineContext, services: Services) -> dict[str, Callable
 
     def get_engine_info(_: pb.GetEngineInfoRequest) -> pb.EngineInfo:
         info = pb.EngineInfo(engine_version=mcunc.__version__, api_version=API_VERSION,
-                             access_mode=int(ctx.access_mode), database_uri=ctx.database_uri,
+                             access_mode=enum(ctx.access_mode), database_uri=ctx.database_uri,
                              profile_name=ctx.profile_name if ctx.access_mode == 2 else "",
                              max_workers=ctx.settings.max_workers)
         for entry in ctx.registry.models():

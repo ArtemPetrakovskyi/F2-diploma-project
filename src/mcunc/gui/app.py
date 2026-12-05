@@ -46,7 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     from mcunc.gui.client import EngineClient
     from mcunc.gui.main_window import MainWindow
 
-    app = QApplication.instance() or QApplication(sys.argv[:1])
+    existing = QApplication.instance()
+    app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
     app.setApplicationName("MC Uncertainty")
     app.setOrganizationName("mcunc")
     smoke = args[args.index("--smoke-test") + 1] if "--smoke-test" in args[:-1] else ""

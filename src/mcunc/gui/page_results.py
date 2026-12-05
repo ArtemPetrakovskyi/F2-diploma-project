@@ -203,11 +203,14 @@ class ResultsPage(QWidget):
     def refresh(self) -> None:
         q = self.quantity.currentData()
         res = self.result
-        stats = {s["quantity"]: s for s in res.get("statistics", [])}
-        intervals = [i for i in res.get("intervals", []) if i["quantity"] == q]
-        cov = next((i for i in intervals if i["kind"] == "INTERVAL_KIND_COVERAGE_SHORTEST"), None)
-        gum = {g["quantity"]: g for g in res.get("gumValidations", [])}
-        s = stats.get(q)
+        cov = next((i for i in res.get("intervals", []) if i["quantity"] == q
+                    and i["kind"] == "INTERVAL_KIND_COVERAGE_SHORTEST"), None)
+        self._update_kpis(res, q, cov)
+        self._update_charts(res, q, cov)
+        self._fill_tables(res)
+
+    def _update_kpis(self, res: dict[str, Any], q: str, cov: dict[str, Any] | None) -> None:
+        s = next((x for x in res.get("statistics", []) if x["quantity"] == q), None)
         if s:
             self.k_mean.set(f"{fmt(s['mean'], 6)}", f"σ = {fmt(s['std'], 4)} · медіана {fmt(s.get('median'), 6)}")
             self.k_se.set(fmt(s.get("stdErrorMean"), 3), f"n = {int(s.get('sampleSize', 0)):,}".replace(",", " "))
@@ -219,24 +222,24 @@ class ResultsPage(QWidget):
                                 f"p = {cov['probability']:g}, найкоротший (JCGM 101)")
         else:
             self.k_interval.set("—")
-        g = gum.get(q)
-        if g:
-            rel = g.get("relDeviation")
-            self.k_gum.set(f"δ = {100 * rel:.2f} %" if rel is not None else "—",
-                           f"u_GUM = {fmt(g.get('uGum'), 4)}, u_MC = {fmt(g.get('uMc'), 4)}")
+        g = next((x for x in res.get("gumValidations", []) if x["quantity"] == q), None)
+        rel = g.get("relDeviation") if g else None
+        if g and rel is not None:
+            self.k_gum.set(f"δ = {100 * rel:.2f} %", f"u_GUM = {fmt(g.get('uGum'), 4)}, u_MC = {fmt(g.get('uMc'), 4)}")
         else:
             self.k_gum.set("—", "валідацію проти GUM не виконано")
-        values = self.ctx.samples(self.run, q) if self.run is not None and res else None
-        self.hist.set_data(values, Q_LABEL[q], (cov["lower"], cov["upper"]) if cov else None,
-                           "Вибірки не збережено (увімкніть «Зберігати вибірки»)" if res else "Запуск не вибрано")
-        if res and self.run is not None:
-            x = self.ctx.samples(self.run, "QUANTITY_IMPACT_X")
-            z = self.ctx.samples(self.run, "QUANTITY_IMPACT_Z")
-            self.scatter.set_data(x, z, res.get("ellipses", []))
-        else:
+
+    def _update_charts(self, res: dict[str, Any], q: str, cov: dict[str, Any] | None) -> None:
+        run = self.run if res else None
+        if run is None:
+            self.hist.set_data(None, Q_LABEL[q], None, "Запуск не вибрано")
             self.scatter.set_data(None, None, [])
+        else:
+            self.hist.set_data(self.ctx.samples(run, q), Q_LABEL[q], (cov["lower"], cov["upper"]) if cov else None,
+                               "Вибірки не збережено (увімкніть «Зберігати вибірки»)")
+            x, z = self.ctx.samples(run, "QUANTITY_IMPACT_X"), self.ctx.samples(run, "QUANTITY_IMPACT_Z")
+            self.scatter.set_data(x, z, res.get("ellipses", []))
         self.conv.set_data([c for c in res.get("convergence", []) if c["quantity"] == q], Q_LABEL[q])
-        self._fill_tables(res)
 
     def _fill_tables(self, res: dict[str, Any]) -> None:
         fill(self.stats, [[Q_LABEL[s["quantity"]], f"{int(s.get('sampleSize', 0)):,}".replace(",", " "),
@@ -277,5 +280,5 @@ class ResultsPage(QWidget):
         self.last_export = resp.get("path", "")
         self.banner.show_message(f"Звіт збережено: {self.last_export} (SHA-256 {resp.get('sha256', '')[:12]}…)",
                                  "success")
-        if self.isVisible() and not self.property("headless"):
+        if self.isVisible() and not self.ctx.headless:
             QDesktopServices.openUrl(QUrl.fromLocalFile(self.last_export))

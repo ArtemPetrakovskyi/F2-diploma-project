@@ -122,7 +122,7 @@ class RunPage(QWidget):
         af.addRow("Величина", self.target)
         af.addRow("Поріг ε", self.eps)
         adaptive.add(af)
-        self.adaptive.toggled.connect(lambda on: (self.target.setEnabled(on), self.eps.setEnabled(on)))
+        self.adaptive.toggled.connect(self._on_adaptive)
         self.target.setEnabled(False)
         self.eps.setEnabled(False)
         analysis = Card("Аналіз результатів",
@@ -191,10 +191,14 @@ class RunPage(QWidget):
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll_page(content))
-        ctx.client.event.connect(self._on_event)
+        ctx.client.run_event.connect(self._on_event)
         self._on_kind(0)
 
     # ------------------------------------------------------------------ налаштування
+
+    def _on_adaptive(self, on: bool) -> None:
+        self.target.setEnabled(on)
+        self.eps.setEnabled(on)
 
     def set_palette(self) -> None:
         p = self.ctx.palette
@@ -413,7 +417,7 @@ class RunPage(QWidget):
         reason = FAILURE_TEXT.get(run.get("failureReason", ""), run.get("failureReason", "невідома причина"))
         self._log(f"Запуск завершився помилкою: {reason}")
         self.banner.show_message(f"Запуск завершився аварійно: {reason}. Результати не збережено.", "danger")
-        if self.isVisible():
+        if self.isVisible() and not self.ctx.headless:
             box = QMessageBox(self)
             box.setWindowTitle("Запуск завершився помилкою")
             box.setText(f"Причина: {reason}.\nРезультати не збережено.")

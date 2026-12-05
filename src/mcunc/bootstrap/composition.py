@@ -121,28 +121,33 @@ class Engine:
             shutil.rmtree(self.guest_dir, ignore_errors=True)
 
 
-def build_engine(config: EngineConfig) -> Engine:
-    guest_dir = None
+def _database_path(config: EngineConfig) -> tuple[str, str | None]:
+    """БД сеансу гостя (тимчасовий каталог) або профілю користувача; повертає (шлях, каталог гостя)."""
     if config.access_mode == AccessMode.GUEST:
         cleanup_stale_guest_dirs()
         guest_dir = tempfile.mkdtemp(prefix=GUEST_PREFIX)
-        db_path = os.path.join(guest_dir, "session.db")
-    else:
-        if config.db_path:
-            db_path = config.db_path
-        else:
-            profile_dir = data_home() / "profiles" / config.profile
-            profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            db_path = str(profile_dir / "mcunc.db")
-    log_path = config.log_path
-    if log_path is None:
-        try:
-            log_dir = data_home() / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            log_path = str(log_dir / "mcunc.jsonl")
-        except OSError:
-            log_path = os.path.join(guest_dir, "mcunc.jsonl") if guest_dir else None
-    logger = StructuredLogger(log_path)
+        return os.path.join(guest_dir, "session.db"), guest_dir
+    if config.db_path:
+        return config.db_path, None
+    profile_dir = data_home() / "profiles" / config.profile
+    profile_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return str(profile_dir / "mcunc.db"), None
+
+
+def _log_path(config: EngineConfig, guest_dir: str | None) -> str | None:
+    if config.log_path is not None:
+        return config.log_path
+    try:
+        log_dir = data_home() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return str(log_dir / "mcunc.jsonl")
+    except OSError:
+        return os.path.join(guest_dir, "mcunc.jsonl") if guest_dir else None
+
+
+def build_engine(config: EngineConfig) -> Engine:
+    db_path, guest_dir = _database_path(config)
+    logger = StructuredLogger(_log_path(config, guest_dir))
 
     registry = PluginRegistry.with_builtins()
     report = load_plugins(Path(config.plugins_dir) if config.plugins_dir else None, registry)
@@ -157,10 +162,9 @@ def build_engine(config: EngineConfig) -> Engine:
     owner_id = repository.ensure_profile(config.profile) if config.access_mode == AccessMode.USER else None
 
     max_workers = config.max_workers or physical_cores()
-    if config.executor == "sequential":
-        executor: ProcessPoolExecutorAdapter | SequentialExecutor = SequentialExecutor(registry)
-    else:
-        executor = ProcessPoolExecutorAdapter(min(max_workers, physical_cores()), config.plugins_dir)
+    executor: ProcessPoolExecutorAdapter | SequentialExecutor = (
+        SequentialExecutor(registry) if config.executor == "sequential"
+        else ProcessPoolExecutorAdapter(min(max_workers, physical_cores()), config.plugins_dir))
 
     ctx = EngineContext(
         access_mode=config.access_mode,
