@@ -1,0 +1,41 @@
+# Вимоги, що перевіряються інспекцією або окремим кроком конвеєра, а не тестом pytest
+# (SRS-NFR-QUAL-04). Скрипт tools/check_traceability.py поєднує цей файл із маркерами тестів.
+
+[inspection."SRS-NFR-PERF-01"]
+method = "Бенчмарк `tools/bench_perf.py --perf01` (nightly, VER-13); результат — docs/verification/nfr_report.md"
+
+[inspection."SRS-NFR-PERF-02"]
+method = "Бенчмарк `tools/bench_perf.py --perf02`: прискорення P = 2 відносно P = 1 за того самого K"
+
+[inspection."SRS-NFR-PERF-03"]
+method = "Бенчмарк `tools/bench_perf.py --perf03`: індекси Соболя, d = 8, n = 2^15"
+
+[inspection."SRS-NFR-RES-01"]
+method = "Бенчмарк `tools/bench_perf.py --perf01`: піковий сумарний RSS дерева процесів (psutil)"
+
+[inspection."SRS-NFR-SEC-02"]
+method = "CI: `pip-audit` за lock-файлом `requirements.lock` з хешами; Trivy (fs) у security.yml"
+
+[inspection."SRS-NFR-SEC-06"]
+method = "CI: Dockerfile `USER 10001`; крок `docker run … id -u` ≠ 0; Trivy (image)"
+
+[inspection."SRS-NFR-SEC-07"]
+method = "CI: `cyclonedx-py environment` формує sbom.cdx.json (артефакт конвеєра)"
+
+[inspection."SRS-NFR-QUAL-01"]
+method = "CI: `pytest --cov` з порогом `--cov-fail-under=80` (домен ≥ 85 % — звіт покриття)"
+
+[inspection."SRS-NFR-QUAL-02"]
+method = "CI: `ruff check` (C901 ≤ 12), `mypy --strict` для mcunc.domain, `lint-imports`"
+
+[inspection."SRS-NFR-QUAL-03"]
+method = "Не автоматизовано: SonarQube потребує сервера; заміна — ruff, mypy, bandit, import-linter у CI"
+
+[inspection."SRS-NFR-QUAL-04"]
+method = "CI: цей скрипт `tools/check_traceability.py`"
+
+[inspection."SRS-NFR-PORT-01"]
+method = "CI matrix: ubuntu-24.04 і windows-2025 (`ci.yml`, job tests)"
+
+[inspection."SRS-NFR-DEPL-01"]
+method = "CI: `timeout-minutes: 10` для job tests; повні бенчмарки — у nightly.yml"
