@@ -120,8 +120,15 @@ class EngineClient(QObject):
         self._buffer += bytes(self._proc.readAllStandardOutput().data())
         while b"\n" in self._buffer:
             line, self._buffer = self._buffer.split(b"\n", 1)
-            if line.strip():
-                self._dispatch(json.loads(line))
+            if not line.strip():
+                continue
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                self.failed.emit(f"Некоректний кадр від ядра: {line[:120]!r}")
+                continue
+            if isinstance(msg, dict):
+                self._dispatch(msg)
 
     def _dispatch(self, msg: dict[str, Any]) -> None:
         if msg.get("method") == "RunEvent":

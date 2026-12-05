@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -19,6 +20,17 @@ from mcunc.gui.app import EngineClient, MainWindow  # noqa: E402
 pytestmark = pytest.mark.gui
 
 
+def wait(qtbot, window, condition, timeout: int) -> None:  # type: ignore[no-untyped-def]
+    """waitUntil з діагностикою: статус GUI, журнал ядра і stderr процесу ядра."""
+    try:
+        qtbot.waitUntil(condition, timeout=timeout)
+    except Exception:
+        log = Path(os.environ["MCUNC_HOME"]) / "logs" / "mcunc.jsonl"
+        tail = log.read_text(encoding="utf-8")[-3000:] if log.exists() else "<немає журналу>"
+        stderr = bytes(window.client._proc.readAllStandardError().data()).decode(errors="replace")[-3000:]
+        pytest.fail(f"status={window.status.text()!r}\nlog:\n{tail}\nstderr:\n{stderr}")
+
+
 @pytest.fixture
 def window(qtbot):  # type: ignore[no-untyped-def]
     client = EngineClient("guest")
@@ -26,7 +38,7 @@ def window(qtbot):  # type: ignore[no-untyped-def]
     qtbot.addWidget(win)
     win.show()
     client.start()
-    qtbot.waitUntil(lambda: win.run_btn.isEnabled(), timeout=60_000)
+    wait(qtbot, win, lambda: win.run_btn.isEnabled(), 60_000)
     yield win
     win.close()
 
@@ -56,11 +68,11 @@ def test_run_histogram_bundle_and_event_loop_latency(qtbot, window) -> None:  # 
     probe.timeout.connect(tick)
     probe.start()
     window.start_run()
-    qtbot.waitUntil(lambda: window.histogram.bar_count() > 0, timeout=180_000)
+    wait(qtbot, window, lambda: window.histogram.bar_count() > 0, 90_000)
     probe.stop()
     assert window.histogram.bar_count() == 40_000
     assert window.stats.rowCount() == 5 and window.stats.item(0, 1).text() != "nan"
-    qtbot.waitUntil(lambda: len(window.bundle._lines) == 30, timeout=60_000)
+    wait(qtbot, window, lambda: len(window.bundle._lines) == 30, 60_000)
     assert len(window.tornado.tornado_items()) == 8  # SRC для 8 джерел (SRS-FUN-56)
     assert window.convergence._lines and not window.convergence._from_zero
     assert len(lateness) > 20
@@ -78,7 +90,7 @@ def test_comparison_window(qtbot, window) -> None:  # type: ignore[no-untyped-de
         window.last_result = {}
         window.seed.setText(seed)
         window.start_run()
-        qtbot.waitUntil(lambda: bool(window.last_result), timeout=120_000)
+        wait(qtbot, window, lambda: bool(window.last_result), 60_000)
         window.add_to_comparison()
     assert window.compare.rowCount() == 2
     means = {window.compare.item(r, 4).text() for r in range(2)}
@@ -91,8 +103,8 @@ def test_cancel_from_gui(qtbot, window) -> None:  # type: ignore[no-untyped-def]
     window.eps.setValue(0.0)
     window.store.setChecked(False)
     window.start_run()
-    qtbot.waitUntil(lambda: window.cancel_btn.isEnabled(), timeout=60_000)
-    qtbot.waitUntil(lambda: window.progress.value() >= 1, timeout=60_000)
+    wait(qtbot, window, lambda: window.cancel_btn.isEnabled(), 60_000)
+    wait(qtbot, window, lambda: window.progress.value() >= 1, 45_000)
     window.cancel_run()
-    qtbot.waitUntil(lambda: "CANCELLED" in window.status.text(), timeout=30_000)
+    wait(qtbot, window, lambda: "CANCELLED" in window.status.text(), 30_000)
     assert window.run_btn.isEnabled()

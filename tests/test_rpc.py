@@ -130,7 +130,7 @@ def test_reproduce_denied_in_guest_mode(server: RpcServer) -> None:
 
 def test_one_active_run_and_run_terminal(server: RpcServer) -> None:
     exp = rpc(server, "CreateExperiment", {"experiment": example_config()["experiment"]})["result"]
-    run = dict(example_config()["run"], workers=1, nMax=5_000_000, chunkSize=50_000)
+    run = dict(example_config()["run"], workers=1, nMax=5_000_000, chunkSize=2_000)
     run.pop("adaptive")
     first = rpc(server, "CreateRun", {"parent": exp["name"], "run": run})["result"]
     second = rpc(server, "CreateRun", {"parent": exp["name"], "run": run})
