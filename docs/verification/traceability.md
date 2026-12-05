@@ -44,7 +44,7 @@
 | SRS-FUN-36 | `test_statistics.py::test_dispersion_ellipse` | — |
 | SRS-FUN-37 | `test_statistics.py::test_normality_tests` | — |
 | SRS-FUN-38 | `test_statistics.py::test_ci_coverage_m1_1000_repeats` | — |
-| SRS-FUN-39 | `test_sensitivity_gum.py::test_sobol_ishigami_n_2_15`<br>`test_sensitivity_gum.py::test_sobol_and_oat_runs_through_engine` | — |
+| SRS-FUN-39 | `test_gui.py::test_sobol_run_from_gui`<br>`test_sensitivity_gum.py::test_sobol_ishigami_n_2_15`<br>`test_sensitivity_gum.py::test_sobol_indices_invariant_to_output_shift`<br>`test_sensitivity_gum.py::test_sobol_and_oat_runs_through_engine` | — |
 | SRS-FUN-40 | `test_sensitivity_gum.py::test_src_linear_model_matches_analytic` | — |
 | SRS-FUN-41 | `test_sensitivity_gum.py::test_oat_linear_effects`<br>`test_sensitivity_gum.py::test_sobol_and_oat_runs_through_engine` | — |
 | SRS-FUN-42 | `test_statistics.py::test_convergence_curve` | — |
@@ -54,16 +54,16 @@
 | SRS-FUN-46 | `test_repository.py::test_run_metadata_and_digests_stored` | — |
 | SRS-FUN-47 | `test_repository.py::test_results_and_status_committed_together`<br>`test_sensitivity_gum.py::test_gum_results_persisted_with_run` | — |
 | SRS-FUN-48 | `test_repository.py::test_run_metadata_and_digests_stored` | — |
-| SRS-FUN-49 | `test_repository.py::test_reproduce_run_bitwise`<br>`test_repository.py::test_reproduce_detects_digest_mismatch_and_incomplete_source` | — |
+| SRS-FUN-49 | `test_gui.py::test_compare_reproduce_and_history`<br>`test_repository.py::test_reproduce_run_bitwise`<br>`test_repository.py::test_reproduce_detects_digest_mismatch_and_incomplete_source` | — |
 | SRS-FUN-50 | `test_repository.py::test_newer_schema_refused`<br>`test_repository.py::test_migration_v1_to_v2_preserves_fixture` | — |
 | SRS-FUN-51 | `test_repository.py::test_guest_mode_does_not_touch_profile_db`<br>`test_rpc.py::test_reproduce_denied_in_guest_mode` | — |
-| SRS-FUN-52 | `test_gui.py::test_run_histogram_bundle_and_event_loop_latency` | — |
-| SRS-FUN-53 | `test_gui.py::test_run_histogram_bundle_and_event_loop_latency` | — |
-| SRS-FUN-54 | `test_gui.py::test_run_histogram_bundle_and_event_loop_latency`<br>`test_models.py::test_trajectory_sampling_ends_at_impact` | — |
-| SRS-FUN-55 | `test_gui.py::test_comparison_window` | — |
-| SRS-FUN-56 | `test_gui.py::test_comparison_window` | — |
+| SRS-FUN-52 | `test_gui.py::test_experiment_editor_builds_reference_experiment` | — |
+| SRS-FUN-53 | `test_gui.py::test_run_results_sensitivity_bundle_and_event_loop_latency` | — |
+| SRS-FUN-54 | `test_gui.py::test_run_results_sensitivity_bundle_and_event_loop_latency`<br>`test_models.py::test_trajectory_sampling_ends_at_impact` | — |
+| SRS-FUN-55 | `test_gui.py::test_compare_reproduce_and_history` | — |
+| SRS-FUN-56 | `test_gui.py::test_run_results_sensitivity_bundle_and_event_loop_latency` | — |
 | SRS-FUN-57 | `test_cli_reports.py::test_cli_run_reproduce_validate_export`<br>`test_cli_reports.py::test_cli_exit_codes` | — |
-| SRS-FUN-58 | `test_cli_reports.py::test_cli_run_reproduce_validate_export` | — |
+| SRS-FUN-58 | `test_cli_reports.py::test_cli_run_reproduce_validate_export`<br>`test_gui.py::test_export_report_and_theme` | — |
 | SRS-FUN-59 | `test_cli_reports.py::test_cli_run_reproduce_validate_export` | — |
 | SRS-FUN-60 | `test_cli_reports.py::test_cli_run_reproduce_validate_export` | — |
 | SRS-FUN-61 | `test_cli_reports.py::test_json_lines_log_fields` | — |
@@ -71,7 +71,7 @@
 | SRS-NFR-PERF-02 | — | Бенчмарк `tools/bench_perf.py --perf02`: прискорення P = 2 відносно P = 1 за того самого K |
 | SRS-NFR-PERF-03 | — | Бенчмарк `tools/bench_perf.py --perf03`: індекси Соболя, d = 8, n = 2^15 |
 | SRS-NFR-PERF-04 | `test_engine.py::test_cancel_within_two_seconds_without_orphans` | — |
-| SRS-NFR-UI-01 | `test_gui.py::test_run_histogram_bundle_and_event_loop_latency` | — |
+| SRS-NFR-UI-01 | `test_gui.py::test_run_results_sensitivity_bundle_and_event_loop_latency` | — |
 | SRS-NFR-RES-01 | — | Бенчмарк `tools/bench_perf.py --perf01`: піковий сумарний RSS дерева процесів (psutil) |
 | SRS-NFR-RES-02 | `test_engine.py::test_cancel_within_two_seconds_without_orphans`<br>`test_engine.py::test_worker_crash_fails_run_within_five_seconds`<br>`test_engine.py::test_no_orphan_processes_after_engine_close`<br>`test_engine.py::test_workers_exit_when_engine_killed` | — |
 | SRS-NFR-ACC-01 | `test_models.py::test_rk4_range_error_against_m1_on_grid` | — |

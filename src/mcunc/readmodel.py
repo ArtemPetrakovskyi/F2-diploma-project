@@ -22,6 +22,31 @@ class SchemaMismatchError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class RunOverview:
+    """Рядок історії запусків для GUI (UC-05, крок 1; UC-06)."""
+
+    uuid: str
+    experiment_uuid: str
+    title: str
+    model: str
+    kind: str
+    status: str
+    failure_reason: str | None
+    root_seed: int
+    n_completed: int
+    n_failed: int
+    workers: int
+    created_at: str
+    reproduces: str | None
+    reproduction_match: bool | None
+    row_id: int
+
+    @property
+    def name(self) -> str:
+        return f"experiments/{self.experiment_uuid}/runs/{self.uuid}"
+
+
+@dataclass(frozen=True)
 class RunRow:
     uuid: str
     experiment_uuid: str
@@ -58,6 +83,22 @@ class ReadModel:
         sql += "ORDER BY r.created_at DESC, r.id DESC LIMIT ?"
         params.append(PAGE_SIZE)
         return [RunRow(*row) for row in self._conn.execute(sql, params).fetchall()]
+
+    def overview(self, after: tuple[str, int] | None = None, limit: int = PAGE_SIZE) -> list[RunOverview]:
+        """Історія запусків з назвою експерименту і моделлю; keyset за (created_at DESC, id DESC)."""
+        sql = ("SELECT r.uuid, e.uuid, e.title, m.code || ' ' || m.version, r.kind, r.status, r.failure_reason, "
+               "r.root_seed, r.n_completed, r.n_failed, r.workers, r.created_at, src.uuid, r.reproduction_match, r.id "
+               "FROM simulation_run r JOIN experiment e ON e.id = r.experiment_id "
+               "JOIN physics_model m ON m.id = e.model_id LEFT JOIN simulation_run src ON src.id = r.reproduces_run_id "
+               "WHERE e.deleted_at IS NULL ")
+        params: list[object] = []
+        if after is not None:
+            sql += "AND (r.created_at, r.id) < (?, ?) "
+            params += [after[0], after[1]]
+        sql += "ORDER BY r.created_at DESC, r.id DESC LIMIT ?"
+        params.append(limit)
+        rows = self._conn.execute(sql, params).fetchall()
+        return [RunOverview(*row[:13], None if row[13] is None else bool(row[13]), row[14]) for row in rows]
 
     def samples(self, run_uuid: str, quantity: str) -> np.ndarray | None:
         rows = self._conn.execute(
