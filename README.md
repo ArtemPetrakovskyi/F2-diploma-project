@@ -65,7 +65,7 @@ mcunc-gui
 ## Перевірка
 
 ```bash
-QT_QPA_PLATFORM=offscreen python -m pytest --cov     # 119 тестів, мережа заборонена (pytest-socket)
+QT_QPA_PLATFORM=offscreen python -m pytest --cov     # 120 тестів, мережа заборонена (pytest-socket)
 ruff check src tests tools && mypy && lint-imports && bandit -c pyproject.toml -r src
 python tools/check_traceability.py                   # 95 з 95 вимог SRS мають перевірку
 python tools/bench_perf.py --all                     # SRS-NFR-PERF-01…03, SRS-NFR-RES-01
