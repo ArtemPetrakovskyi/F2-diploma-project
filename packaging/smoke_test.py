@@ -61,11 +61,12 @@ def main() -> int:
     print("engine info exit", info.returncode, info.stdout[:300], info.stderr[-2000:], flush=True)
     if info.returncode != 0 or '"engineVersion"' not in info.stdout:
         return 1
-    # 2. Ядро в режимі serve (так його запускає GUI): GetEngineInfo через pipe stdin/stdout
-    if not serve_roundtrip([str(gui), "--engine", "--access-mode", "guest", "serve"], env, home, "gui-exe"):
-        return 1
+    # 2. Ядро в режимі serve, як його запускає GUI (консольний mcunc.exe): GetEngineInfo через pipe
     cli = dist / ("mcunc.exe" if sys.platform == "win32" else "mcunc")
-    serve_roundtrip([str(cli), "--access-mode", "guest", "serve"], env, home, "cli-exe")
+    if not serve_roundtrip([str(cli), "--access-mode", "guest", "serve"], env, home, "cli-exe"):
+        return 1
+    # Запасний шлях (віконний exe з --engine): лише діагностика, на результат не впливає
+    serve_roundtrip([str(gui), "--engine", "--access-mode", "guest", "serve"], env, home, "gui-exe")
     # 3. Повний сценарій GUI: ядро дочірнім процесом, запуск Монте-Карло, сторінка результатів
     report = home / "smoke.json"
     proc = subprocess.Popen([str(gui), "--smoke-test", str(report)], env=env, stdin=subprocess.DEVNULL,

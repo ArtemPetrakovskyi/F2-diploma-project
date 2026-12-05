@@ -51,8 +51,8 @@ def _bind_to_parent(parent_pid: int | None) -> None:
 def init_worker(plugin_dir: str | None, parent_pid: int | None = None) -> None:
     """Ініціалізатор ProcessPoolExecutor."""
     global _REGISTRY
-    _bind_to_parent(parent_pid)
     _hang_trace()
+    _bind_to_parent(parent_pid)
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     registry = PluginRegistry.with_builtins()
     load_plugins(Path(plugin_dir) if plugin_dir else None, registry)

@@ -10,6 +10,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
@@ -49,6 +50,12 @@ def engine_command(mode: str, profile: str, plugins_dir: str | None) -> tuple[st
     if plugins_dir:
         args += ["--plugins-dir", plugins_dir]
     if getattr(sys, "frozen", False):
+        # Зібраний застосунок: ядро — консольний mcunc.exe з того самого каталогу. QProcess запускає
+        # його без вікна консолі (CREATE_NO_WINDOW, коли в GUI немає консолі), а робочі процеси пулу
+        # успадковують приховану консоль. Віконний виконуваний файл у ролі ядра (--engine) — запасний шлях.
+        cli = Path(sys.executable).with_name("mcunc.exe" if sys.platform == "win32" else "mcunc")
+        if cli.exists():
+            return str(cli), [*args, "serve"]
         return sys.executable, ["--engine", *args, "serve"]
     return sys.executable, ["-m", "mcunc", *args, "serve"]
 

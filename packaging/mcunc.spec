@@ -30,6 +30,7 @@ utf8 = [("X utf8_mode=1", None, "OPTION")]
 gui = analysis("mcunc_gui.py")
 cli = analysis("mcunc_cli.py")
 gui_exe = EXE(PYZ(gui.pure), gui.scripts, utf8, exclude_binaries=True, name="MCUncertainty", console=False,
+              disable_windowed_traceback=True,
               icon="mcunc.ico", upx=False)
 cli_exe = EXE(PYZ(cli.pure), cli.scripts, utf8, exclude_binaries=True, name="mcunc", console=True, icon="mcunc.ico",
               upx=False)

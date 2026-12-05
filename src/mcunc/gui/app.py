@@ -13,6 +13,7 @@ GUI запускає Compute Engine дочірнім процесом (``mcunc s
 from __future__ import annotations
 
 import multiprocessing
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -31,7 +32,27 @@ def engine_options(args: list[str], settings: QSettings | None) -> tuple[str, st
     return mode, str(settings.value("profile", "default")), str(settings.value("plugins", "")) or None
 
 
+def _ensure_std_streams() -> None:
+    """Застосунок без консолі (PyInstaller windowed, pythonw) не має stdout / stderr у процесах, запущених
+    без перенаправлення, зокрема в робочих процесах пулу (spawn). Запис у None-потік завершував робочий
+    процес винятком ще до ініціалізатора, і пул ядра чекав на нього безкінечно. Порожні потоки
+    замінюються на os.devnull; з MCUNC_TRACE_HANG — на файл logs/stderr-<pid>.txt для діагностики."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    target = os.devnull
+    home = os.environ.get("MCUNC_HOME")
+    if os.environ.get("MCUNC_TRACE_HANG") and home:
+        os.makedirs(os.path.join(home, "logs"), exist_ok=True)
+        target = os.path.join(home, "logs", f"stderr-{os.getpid()}.txt")
+    stream = open(target, "w", encoding="utf-8")  # noqa: SIM115 - живе до завершення процесу
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_std_streams()
     multiprocessing.freeze_support()
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "--engine":
