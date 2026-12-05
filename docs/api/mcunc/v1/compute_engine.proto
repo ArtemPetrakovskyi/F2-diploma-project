@@ -64,8 +64,11 @@ service ComputeEngineService {
   }
 
   // Створює експеримент. Помилки: INVALID_ARGUMENT (порушення правил полів; задані вихідні поля;
-  // CORRELATION_NOT_POSITIVE_DEFINITE; INPUTS_NOT_CONTIGUOUS), FAILED_PRECONDITION
-  // (MODEL_NOT_REGISTERED), ALREADY_EXISTS (повтор request_id з іншим тілом).
+  // CORRELATION_NOT_POSITIVE_DEFINITE; INPUTS_NOT_CONTIGUOUS; UNKNOWN_MODEL_INPUT: код величини
+  // відсутній серед EngineInfo.models[].inputs; DISTRIBUTION_PARAMETER_OUT_OF_RANGE), FAILED_PRECONDITION
+  // (MODEL_NOT_REGISTERED; MODEL_VERSION_MISMATCH: файл плагіна змінено без зміни версії),
+  // ALREADY_EXISTS (REQUEST_ID_REUSED: повтор request_id з іншим тілом). Входи моделі, не задані
+  // в inputs, беруться сталими зі значеннями за замовчуванням моделі.
   rpc CreateExperiment(CreateExperimentRequest) returns (Experiment) {
     option (required_access_mode) = ACCESS_MODE_GUEST;
   }
@@ -75,12 +78,12 @@ service ComputeEngineService {
     option (required_access_mode) = ACCESS_MODE_GUEST;
   }
 
-  // Keyset-пагінація за (create_time DESC, id DESC). Помилки: INVALID_ARGUMENT (page_token).
+  // Keyset-пагінація за (create_time DESC, id DESC). Помилки: INVALID_ARGUMENT (INVALID_PAGE_TOKEN).
   rpc ListExperiments(ListExperimentsRequest) returns (ListExperimentsResponse) {
     option (required_access_mode) = ACCESS_MODE_GUEST;
   }
 
-  // Soft delete (experiment.deleted_at). Помилки: NOT_FOUND, ABORTED (etag не збігається),
+  // Soft delete (experiment.deleted_at). Помилки: NOT_FOUND, ABORTED (ETAG_MISMATCH: etag не збігається),
   // FAILED_PRECONDITION (RUN_ACTIVE).
   rpc DeleteExperiment(DeleteExperimentRequest) returns (Experiment) {
     option (required_access_mode) = ACCESS_MODE_GUEST;
@@ -88,8 +91,11 @@ service ComputeEngineService {
 
   // Ставить запуск у чергу й повертає Run зі статусом RUN_STATUS_QUEUED; виконання асинхронне.
   // Перший запуск заморожує конфігурацію експерименту. Помилки: INVALID_ARGUMENT
-  // (SOBOL_BUDGET_EXCEEDS_N_MAX: 2^sobol_log2_n * (d + 2) > n_max; WORKERS_EXCEED_LIMIT:
-  // workers > EngineInfo.max_workers; CHUNK_TOO_LARGE: chunk_size * d * 8 > 64 МіБ для SOBOL і OAT),
+  // (SOBOL_BUDGET_EXCEEDS_N_MAX: 2^sobol_log2_n * (d_r + 2) > n_max, d_r - кількість випадкових входів;
+  // SOBOL_REQUIRES_INDEPENDENT_INPUTS: для SOBOL кореляції не допускаються; WORKERS_EXCEED_LIMIT:
+  // workers > EngineInfo.max_workers; CHUNK_TOO_LARGE: chunk_size * d * 8 > 64 МіБ для SOBOL і OAT;
+  // ADAPTIVE_REQUIRES_MONTE_CARLO; NO_RANDOM_INPUTS: SOBOL/OAT без випадкових входів;
+  // OAT_BUDGET_EXCEEDS_N_MAX: n_max < 1 + 2 * d_r),
   // NOT_FOUND, RESOURCE_EXHAUSTED (RUN_ACTIVE: дозволено один активний запуск; RetryInfo),
   // FAILED_PRECONDITION (EXPERIMENT_DELETED; STORAGE_INSUFFICIENT: вільне місце в каталозі БД
   // менше 1.2 * 5 * n_max * 8 Б при store_samples).
@@ -110,6 +116,7 @@ service ComputeEngineService {
 
   // Потік подій прогресу та статусу до термінального статусу (SRS-FUN-25). Не частіше 10 подій/с;
   // черга підписника містить одну (останню) подію, термінальна подія доставляється завжди.
+  // У JSON-RPC відповідь на виклик - порожній об'єкт (підписку створено), події - нотифікації RunEvent.
   // Помилки: NOT_FOUND, RESOURCE_EXHAUSTED (TOO_MANY_SUBSCRIBERS: більше 4 підписників на запуск).
   rpc WatchRun(WatchRunRequest) returns (stream RunEvent) {
     option (required_access_mode) = ACCESS_MODE_GUEST;

@@ -2,6 +2,77 @@
 
 Розробка модульної програмної системи оцінювання невизначеності вимірювань та розсіювання траєкторій методом Монте-Карло для навчальних задач зовнішньої балістики.
 
+**Monte Carlo Uncertainty System (`mcunc`)** поширює невизначеність вхідних величин (JCGM 101:2008), порівнює результат із законом поширення невизначеностей GUM (JCGM 100:2008), обчислює індекси чутливості та розсіювання точки падіння. Обчислення паралельні й бітово відтворювані за кореневим seed.
+
+## Можливості
+
+- Моделі руху: **M1** — вакуум, аналітичний розв'язок; **M2** — квадратичний опір, сталий вітер; **M3** — атмосфера ISA, *C_d*(M), профіль вітру. Нова модель додається плагіном без змін ядра (`examples/plugins/m4_linear_drag.py`).
+- Інтегрування RK4 і Dormand–Prince 5(4); точка падіння — корінь полінома Ерміта з уточненням Ньютоном (похибка дальності 2,4·10⁻¹⁴ відносно аналітики).
+- Розподіли: нормальний, рівномірний, трикутний, усічений нормальний, логнормальний, Вейбула, емпіричний; кореляції — гауссова копула.
+- Паралельний Монте-Карло (`ProcessPoolExecutor`, `spawn`) з адаптивним *N*, скасуванням, обробкою аварій; результат однаковий при *P* = 1, 2, 4.
+- Аналіз: статистики, квантилі, найкоротший інтервал охоплення, інтервали Стьюдента і bootstrap, еліпс розсіювання, тести нормальності, криві збіжності, індекси Соболя, SRC, one-at-a-time, валідація проти GUM.
+- SQLite (WAL, міграції), JSON-RPC 2.0 через stdio, CLI, звіти PDF / HTML / CSV, журнал JSON Lines, мінімальний GUI на PySide6.
+
+## Встановлення
+
+Потрібен Python 3.12+ (перевірено на 3.13).
+
+```bash
+python -m pip install --require-hashes -r requirements.lock   # залежності ядра (з хешами)
+python -m pip install --no-deps -e .                           # пакет mcunc
+python -m pip install "PySide6>=6.8"                           # для GUI
+```
+
+Для розробки: `python -m pip install --require-hashes -r requirements-dev.lock && python -m pip install --no-deps -e .`.
+
+## Швидкий старт
+
+```bash
+# Запуск експерименту з файлу ProtoJSON (еталонний набір d = 8, адаптивне N за ε = 1 м)
+mcunc --access-mode guest run --experiment examples/m2_reference.json --print-result
+
+# Профіль користувача: збереження, відтворення за seed, GUM, звіти
+mcunc run --experiment examples/m2_reference.json --seed 42 > run.json
+NAME=$(python -c "import json; print(json.load(open('run.json'))['name'])")
+mcunc reproduce "$NAME"            # reproductionMatch: true — бітовий збіг
+mcunc validate "$NAME"             # таблиця u_GUM, u_MC, δ
+mcunc export "$NAME" --format pdf --out "$PWD"
+
+# Графічний інтерфейс (запускає ядро дочірнім процесом)
+mcunc-gui
+```
+
+Коди завершення CLI: 0 — успіх; 2 — некоректні аргументи; 3 — запуск FAILED або CANCELLED; 4 — NOT_FOUND / FAILED_PRECONDITION / PERMISSION_DENIED; 70 — внутрішня помилка.
+
+Плагін моделі: `mcunc plugin trust examples/plugins/m4_linear_drag.py`, далі `mcunc --plugins-dir examples/plugins info`.
+
+## Архітектура в коді
+
+Модульний моноліт із гексагональною архітектурою ([Розділ 2](docs/2_design.md)). Межі шарів перевіряє `import-linter` (контракти в `pyproject.toml`).
+
+| Шар (2.3.1) | Пакет | Компоненти |
+| --- | --- | --- |
+| Inbound | `mcunc.inbound` | `RpcServer` (JSON-RPC 2.0 / stdio), `CliController` |
+| Middleware | `mcunc.middleware` | `RequestValidator` (protovalidate + серверні перевірки), `AccessPolicyGuard`, `CommandBus`, `GlobalErrorHandler` |
+| Application | `mcunc.application` | `RunExperimentUseCase`, `ReproduceExperimentUseCase`, `ValidateAgainstGumUseCase`, `ExportReportUseCase`, `ExperimentCatalogService`, `RunQueryService`, `ProgressPublisher`, порти |
+| Domain | `mcunc.domain` | `MonteCarloCoordinator` (A1), `OdeIntegrators` (A2), `GumValidator` (A3), `TrajectoryModels`, `SampleGenerator`, `SeedManager`, `StatisticsAnalyzer`, `SensitivityAnalyzer`, `PluginRegistry` |
+| Outbound | `mcunc.adapters` | `ProcessPoolExecutorAdapter`, робочий процес, `SqliteExperimentRepository`, `ReportRenderers`, `StructuredLogger` |
+| Bootstrap | `mcunc.bootstrap` | `CompositionRoot`, `PluginLoader` |
+| Desktop GUI | `mcunc.gui`, `mcunc.readmodel` | клієнт IF-A, читання БД у режимі `mode=ro` |
+
+Контракти: [`docs/api`](docs/api) (proto3 + protovalidate), код згенеровано в `src/mcunc/v1` (`python tools/gen_proto.py`). Схема БД: [`docs/data/schema.sql`](docs/data/schema.sql) і міграції [`docs/data/migrations`](docs/data/migrations).
+
+## Перевірка
+
+```bash
+QT_QPA_PLATFORM=offscreen python -m pytest --cov     # 119 тестів, мережа заборонена (pytest-socket)
+ruff check src tests tools && mypy && lint-imports && bandit -c pyproject.toml -r src
+python tools/check_traceability.py                   # 95 з 95 вимог SRS мають перевірку
+python tools/bench_perf.py --all                     # SRS-NFR-PERF-01…03, SRS-NFR-RES-01
+```
+
+Результати: [звіт верифікації NFR](docs/verification/nfr_report.md), [матриця трасування](docs/verification/traceability.md).
+
 ## Документація
 
 - [Пояснювальна записка: Розділи 1–2 (.docx)](docs/F2_Diploma_Sections_1-2.docx)
@@ -10,4 +81,4 @@
 - [ADR-001](docs/adr/0001-choice-of-technology.md)
 - [Thesis Proposal](docs/proposal.md)
 
-Якість документації перевіряє `markdownlint` у GitHub Actions (`.github/workflows/docs-linter.yml`).
+Якість документації перевіряє `markdownlint`, коду — `ci.yml` (Ubuntu і Windows, Docker-образ без root, SBOM CycloneDX); бенчмарки NFR — `nightly.yml`.

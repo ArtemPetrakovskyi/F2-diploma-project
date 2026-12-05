@@ -404,7 +404,7 @@ flowchart TB
 #### 4. Outbound Layer (адаптери виходу, реалізують порти)
 
 - `SqliteExperimentRepository` (`RepositoryPort`): єдине з'єднання на запис, що належить потоку команд; лише параметризовані запити; `BEGIN IMMEDIATE` для запису, `busy_timeout = 5000`, `foreign_keys = ON`, `trusted_schema = OFF`; міграції схеми під час старту ([SRS-FUN-50](./srs.md#srs-fun-50)) і відновлення «осиротілих» запусків (EF-02E).
-- `ProcessPoolExecutorAdapter` (`ExecutorPort`): пул зі start method `spawn`; ініціалізатор робочого процесу прив'язує його життя до ядра (`PR_SET_PDEATHSIG` у Linux, Job Object у Windows) і перевіряє SHA-256 плагіна; не більше 2*P* чанків у роботі; тайм-аут *T_c*; при збої — `terminate`, через 2 с — `kill`.
+- `ProcessPoolExecutorAdapter` (`ExecutorPort`): пул зі start method `spawn`; ініціалізатор робочого процесу прив'язує його життя до ядра сторожовим потоком (раз на 1 с перевіряє, що PID ядра, переданий в `initargs`, живий і лишається батьківським; інакше `os._exit`) і перевіряє SHA-256 плагіна; не більше 2*P* чанків у роботі; тайм-аут *T_c*; при збої — `terminate`, через 2 с — `kill`.
 - `ReportRenderers` (`ReportRendererPort`): Jinja2 з `autoescape=True`, нейтралізація формул у CSV, атомарний запис файлу з правами 0600.
 - `StructuredLogger`: JSON Lines із ротацією 10 МіБ × 5 файлів; тіла запитів і значення вхідних величин у журнал не потрапляють.
 - Bootstrap: `CompositionRoot` створює адаптери і впроваджує їх через конструктори; `PluginLoader` реєструє плагіни після перевірки allow-list.
@@ -938,7 +938,7 @@ flowchart TD
 | EF-02C | 1 | «Запуск зупинено: 3,2 % траєкторій невдалі (NaN або перевищено ліміт кроків). Перевірте параметри розподілів і крок інтегрування» | Раннє припинення, status = `FAILED`, failure_reason = `FAILURE_RATE_EXCEEDED`, результати не записуються ([SRS-FUN-28](./srs.md#srs-fun-28)); журнал: n_f, ρ і глобальні індекси перших 10 невдалих траєкторій |
 | EF-02D | 1 | Індикатор «Збереження результатів…» | `SQLITE_BUSY`: повтор транзакції до 3 разів з паузами 0,1 / 0,2 / 0,4 с; кожна спроба починається з `BEGIN IMMEDIATE`, тому часткових записів немає |
 | EF-02D | 2 | «Не вдалося зберегти результати: недостатньо місця на диску. Звільніть місце та повторіть запуск з тим самим seed» | Після невдалих повторів або при `SQLITE_FULL`: ROLLBACK (WAL лишає БД узгодженою); окрема транзакція UPDATE status = `FAILED`, failure_reason = `INTERNAL`, у журналі reason = `STORAGE_WRITE_FAILED`; якщо й вона неможлива, статус виправляє відновлення при наступному старті (EF-02E) |
-| EF-02E | 1 | «Обчислювальне ядро завершилося неочікувано. Перезапуск…»; кнопки заблоковано до відповіді `GetEngineInfo` | Робочі процеси завершуються разом із ядром: `PR_SET_PDEATHSIG` у Linux, Job Object з `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` у Windows; БД відновлюється з WAL до останньої зафіксованої транзакції ([SRS-NFR-REL-01](./srs.md#srs-nfr-rel-01)) |
+| EF-02E | 1 | «Обчислювальне ядро завершилося неочікувано. Перезапуск…»; кнопки заблоковано до відповіді `GetEngineInfo` | Робочі процеси завершуються самі не пізніше ніж за ≈ 1 с: сторожовий потік робочого процесу виявляє, що PID ядра зник або змінився батьківський процес (2.3.2, п. 4; 2.8.6); БД відновлюється з WAL до останньої зафіксованої транзакції ([SRS-NFR-REL-01](./srs.md#srs-nfr-rel-01)) |
 | EF-02E | 2 | Після перезапуску GUI показує запуск зі статусом FAILED і пропонує повторити з тим самим seed | Під час старту ядро виконує відновлення: `UPDATE simulation_run SET status = 'FAILED', failure_reason = 'INTERNAL', finished_at = <now> WHERE status IN ('QUEUED', 'RUNNING')` (перехід дозволяє `trg_run_status_transition`). У режимі Гість БД сеансу видаляється разом із сеансом — це очікувана втрата |
 
 ### 2.6.3. UC-05. Відтворення експерименту за збереженим seed
@@ -1583,6 +1583,22 @@ SQLite підтримує лише індекси B-tree (зокрема час�
 | [SRS-NFR-SEC-01…07](./srs.md#srs-nfr-sec-01) | Compute Engine, SQLite Database | SqliteExperimentRepository, PluginLoader, RequestValidator, AccessPolicyGuard | CHECK-обмеження, параметризовані запити | buf.validate, required_access_mode | — |
 | [SRS-NFR-REL-01…02](./srs.md#srs-nfr-rel-01), [SRS-NFR-DATA-01](./srs.md#srs-nfr-data-01) | Compute Engine, SQLite Database | SqliteExperimentRepository, ProcessPoolExecutorAdapter | WAL, транзакції, schema_migration | — | A1 (EC-02, EC-03) |
 | [SRS-NFR-EXT-01](./srs.md#srs-nfr-ext-01) | Compute Engine | PluginRegistry, CompositionRoot | physics_model | GetEngineInfo | — |
+
+### 2.8.6. Розбіжності, виявлені під час реалізації ядра
+
+Реалізація в `src/mcunc` (пакет `mcunc`, версія 0.1.0) виконана за цим розділом; розбіжності, які виявили тести, усунено в коді та в документах.
+
+| № | Розбіжність | Виявлено | Рішення |
+| --- | --- | --- | --- |
+| 1 | `PR_SET_PDEATHSIG` у Linux спрацьовує при завершенні *потоку*, що створив процес, а не процесу ядра. Пул створюється в потоці запуску, тож після першого запуску робочі процеси отримували SIGKILL, і другий запуск з тим самим *P* завершувався `BrokenProcessPool` | Тест GUI з двома запусками поспіль; регресійний тест `test_pool_reused_between_runs_same_workers` | Сторожовий потік у робочому процесі з PID ядра з `initargs` (2.3.2, EF-02E); тест `test_workers_exit_when_engine_killed`: після `SIGKILL` ядра робочі процеси завершуються ≤ 5 с ([SRS-NFR-RES-02](./srs.md#srs-nfr-res-02)) |
+| 2 | Повідомлення `Run` має обов'язкове поле `analysis`, а схема версії 1 його не зберігала: `ReproduceRun` не міг повторити запуск «з тим самим analysis» (UC-05, крок 4) | Відображення `Run` ↔ `simulation_run` у `SqliteExperimentRepository` | Міграція схеми 2 [`data/migrations/0002_run_analysis_options.sql`](./data/migrations/0002_run_analysis_options.sql): колонка `analysis_options` (ProtoJSON, `json_valid`); перевірка збереження фікстури версії 1 ([SRS-NFR-DATA-01](./srs.md#srs-nfr-data-01)) |
+| 3 | Рядки плану Соболя/OAT (`design_matrix_f64le`) не несуть кодів вхідних величин, тому робочий процес не міг зіставити стовпці з входами моделі | Реалізація `ChunkExecutorService` | Стовпці плану — входи моделі в порядку `ModelDescriptor.inputs`; *d* = довжина рядка / 8 / `chunk_length` (коментар у `chunk_executor.proto`) |
+| 4 | Бюджет Соболя `2^m · (d + 2)` рахувався за всіма входами, хоча сталі величини не варіюються | Реалізація `SensitivityAnalyzer` | *d* у формулі — кількість випадкових входів *d_r*; для *d* = 8 випадкових входів значення не змінюється (327 680 оцінювань, [SRS-NFR-PERF-03](./srs.md#srs-nfr-perf-03)) |
+| 5 | Табличні значення густини ISA задано за геометричною висотою, а формули шарів — за геопотенціальною: на 15 км похибка 5,5·10⁻³ > 10⁻³ | Тест [SRS-NFR-ACC-06](./srs.md#srs-nfr-acc-06) | Перетворення *H* = *r*₀·*h* / (*r*₀ + *h*) перед обчисленням шару; похибка на висотах 0…20 км ≤ 4,2·10⁻⁴ |
+| 6 | Неповні дайджести джерела, коли видалено останній чанк цілком, не виявлялися перевіркою «C × 5 рядків» | Тест `test_reproduce_detects_digest_mismatch_and_incomplete_source` | Очікувана кількість чанків *C* = ⌈`n_planned` / *K*⌉ береться з `simulation_run`, а не з самих дайджестів |
+| 7 | Контракт не мав причин помилок для нових серверних перевірок | Реалізація `RequestValidator` і use cases | Додано `ErrorInfo.reason`: `UNKNOWN_MODEL_INPUT`, `DISTRIBUTION_PARAMETER_OUT_OF_RANGE`, `ADAPTIVE_REQUIRES_MONTE_CARLO`, `SOBOL_REQUIRES_INDEPENDENT_INPUTS`, `NO_RANDOM_INPUTS`, `OAT_BUDGET_EXCEEDS_N_MAX`, `ETAG_MISMATCH`, `INVALID_PAGE_TOKEN`, `REQUEST_ID_REUSED` (коментарі `compute_engine.proto`) |
+
+Python-пакет `protovalidate` версії 1.x не містить згенерованого модуля `buf.validate`: його згенеровано з `validate.proto` (protovalidate v1.1.0, Apache-2.0, копія в `tools/proto`) скриптом `tools/gen_proto.py`, який у CI перевіряє актуальність коду, згенерованого з контрактів `api/`.
 
 ---
 

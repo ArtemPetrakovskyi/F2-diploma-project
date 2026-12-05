@@ -68,7 +68,9 @@ message ExecuteChunkRequest {
     // Випадкова вибірка (RUN_KIND_MONTE_CARLO).
     RandomSampling random = 11;
     // Заданий план (RUN_KIND_SOBOL, RUN_KIND_OAT): матриця m x d значень float64
-    // little-endian у порядку рядків, сформована MonteCarloCoordinator.
+    // little-endian у порядку рядків, сформована MonteCarloCoordinator. Стовпці - входи моделі
+    // в порядку ModelDescriptor.inputs (сталі та значення за замовчуванням уже підставлено);
+    // d = len(design_matrix_f64le) / 8 / chunk_length.
     bytes design_matrix_f64le = 12;
   }
   // Ліміт часу чанка, с; перевищення дає FAILURE_REASON_CHUNK_TIMEOUT.
