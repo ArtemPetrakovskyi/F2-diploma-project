@@ -26,7 +26,7 @@
 | SRS-FUN-18 | `test_sampling.py::test_invalid_parameters_message_names_parameter_and_range`<br>`test_sampling.py::test_normal_parameters_property` | — |
 | SRS-FUN-19 | `test_engine.py::test_n_range_and_seed_returned` | — |
 | SRS-FUN-20 | `test_engine.py::test_bitwise_identical_for_p_1_2_4` | — |
-| SRS-FUN-21 | `test_engine.py::test_bitwise_identical_for_p_1_2_4`<br>`test_engine.py::test_pool_reused_between_runs_same_workers` | — |
+| SRS-FUN-21 | `test_engine.py::test_bitwise_identical_for_p_1_2_4`<br>`test_engine.py::test_pool_reused_between_runs_same_workers`<br>`test_rpc.py::test_serve_with_process_pool_survives_runs` | — |
 | SRS-FUN-22 | `test_engine.py::test_bitwise_identical_for_p_1_2_4`<br>`test_sampling.py::test_chunk_streams_depend_only_on_index` | — |
 | SRS-FUN-23 | `test_engine.py::test_n_range_and_seed_returned`<br>`test_sampling.py::test_root_seed_range` | — |
 | SRS-FUN-24 | `test_engine.py::test_cancel_within_two_seconds_without_orphans`<br>`test_gui.py::test_cancel_from_gui` | — |

@@ -257,9 +257,9 @@ def test_serve_refuses_non_pipe_stdin(tmp_path) -> None:
     assert res.returncode == 64
 
 
-@pytest.mark.req("SRS-IF-03")
+@pytest.mark.req("SRS-FUN-21")
 def test_serve_with_process_pool_survives_runs(tmp_path) -> None:
-    """Ядро в режимі serve з пулом процесів (як у GUI): два запуски поспіль, ядро не завершується."""
+    """Ядро в режимі serve з пулом процесів (як у GUI): три запуски зі зміною P, ядро не завершується."""
     log = tmp_path / "engine.jsonl"
     proc = subprocess.Popen([sys.executable, "-m", "mcunc", "--access-mode", "guest", "--max-workers", "2",
                              "--log-file", str(log), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -285,10 +285,11 @@ def test_serve_with_process_pool_survives_runs(tmp_path) -> None:
     try:
         cfg = example_config()
         exp = call("CreateExperiment", {"experiment": cfg["experiment"]})["result"]
-        run_cfg = dict(cfg["run"], workers=2, nMax=10_000, chunkSize=2_500)
+        run_cfg = dict(cfg["run"], nMax=10_000, chunkSize=2_500)
         run_cfg.pop("adaptive")
-        for _ in range(2):
-            run = call("CreateRun", {"parent": exp["name"], "run": run_cfg})["result"]
+        # зміна P між запусками перестворює пул під час сеансу (породження процесів під час читання stdin)
+        for workers in (2, 1, 2):
+            run = call("CreateRun", {"parent": exp["name"], "run": dict(run_cfg, workers=workers)})["result"]
             deadline = time.monotonic() + 120
             status = run["status"]
             while status not in ("RUN_STATUS_SUCCEEDED", "RUN_STATUS_FAILED", "RUN_STATUS_CANCELLED"):

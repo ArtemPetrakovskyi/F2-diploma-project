@@ -14,6 +14,7 @@ import queue
 import stat
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import IO, Any
 
@@ -75,6 +76,47 @@ def parse_frame(line: bytes) -> Any:
     if _depth(obj) > MAX_DEPTH:
         raise _JsonRejected("json nesting depth exceeds 32")
     return obj
+
+
+class PollingPipeReader:
+    """Читання stdin у Windows без блокувального ReadFile: PeekNamedPipe + os.read.
+
+    У Windows породження процесу (CreateProcess) під час синхронного ReadFile на каналі stdin
+    в іншому потоці завершувало читання як кінець потоку (EOF), і ядро виходило після першого
+    створення пулу робочих процесів. Опитування доступних байтів не тримає ReadFile відкритим.
+    """
+
+    POLL_S = 0.005
+
+    def __init__(self, fd: int) -> None:
+        import _winapi  # type: ignore[import-not-found]
+        import msvcrt
+
+        self._winapi = _winapi
+        self._fd = fd
+        self._handle = msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined]
+        self._buf = b""
+        self._eof = False
+
+    def readline(self, limit: int = -1) -> bytes:
+        limit = limit if limit > 0 else MAX_FRAME + 1
+        while True:
+            nl = self._buf.find(b"\n", 0, limit)
+            if nl >= 0:
+                line, self._buf = self._buf[: nl + 1], self._buf[nl + 1:]
+                return line
+            if len(self._buf) >= limit or self._eof:
+                line, self._buf = self._buf[:limit], self._buf[limit:]
+                return line
+            try:
+                available, _ = self._winapi.PeekNamedPipe(self._handle)
+            except (BrokenPipeError, OSError):
+                self._eof = True
+                continue
+            if available == 0:
+                time.sleep(self.POLL_S)
+                continue
+            self._buf += os.read(self._fd, min(available, 1 << 20))
 
 
 def stdin_is_pipe(stream: IO[bytes] | None = None) -> bool:

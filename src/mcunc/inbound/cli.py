@@ -208,7 +208,7 @@ def _cmd_plugin(engine: Engine | None, args: argparse.Namespace) -> int:
 
 
 def _cmd_serve(engine: Engine) -> int:
-    from mcunc.inbound.rpc_server import RpcServer
+    from mcunc.inbound.rpc_server import PollingPipeReader, RpcServer
 
     out = sys.stdout.buffer
 
@@ -216,7 +216,8 @@ def _cmd_serve(engine: Engine) -> int:
         out.write(data)
         out.flush()
 
-    RpcServer(engine, write).serve(sys.stdin.buffer)
+    stdin = PollingPipeReader(sys.stdin.fileno()) if sys.platform == "win32" else sys.stdin.buffer
+    RpcServer(engine, write).serve(stdin)  # type: ignore[arg-type]
     return EXIT_OK
 
 
