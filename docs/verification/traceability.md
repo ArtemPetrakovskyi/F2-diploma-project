@@ -83,19 +83,19 @@
 | SRS-NFR-REPR-01 | `test_engine.py::test_bitwise_identical_for_p_1_2_4`<br>`test_engine.py::test_sequential_and_process_pool_agree` | — |
 | SRS-NFR-REPR-02 | `test_repository.py::test_reproduce_run_bitwise` | — |
 | SRS-NFR-SEC-01 | `test_plugins_security.py::test_sql_is_parameterized`<br>`test_repository.py::test_sql_injection_strings_stored_verbatim` | — |
-| SRS-NFR-SEC-02 | — | CI: `pip-audit` за lock-файлом `requirements.lock` з хешами; Trivy (fs) у security.yml |
+| SRS-NFR-SEC-02 | — | CI: `pip-audit` за lock-файлом `requirements.lock` з хешами (ci.yml); Trivy fs і image, 0 CRITICAL (security.yml); Dependabot щотижня |
 | SRS-NFR-SEC-03 | `test_plugins_security.py::test_no_eval_exec_in_package` | — |
-| SRS-NFR-SEC-04 | `test_plugins_security.py::test_example_plugin_model_runs_in_worker_processes`<br>`test_plugins_security.py::test_plugin_not_in_allow_list_rejected`<br>`test_plugins_security.py::test_plugin_modified_after_trust_rejected`<br>`test_plugins_security.py::test_world_writable_plugin_dir_rejected` | — |
+| SRS-NFR-SEC-04 | `test_plugins_security.py::test_example_plugin_model_runs_in_worker_processes`<br>`test_plugins_security.py::test_plugin_not_in_allow_list_rejected`<br>`test_plugins_security.py::test_plugin_modified_after_trust_rejected`<br>`test_plugins_security.py::test_world_writable_plugin_dir_rejected`<br>`test_plugins_security.py::test_plugin_dir_writable_by_everyone_rejected_on_windows` | — |
 | SRS-NFR-SEC-05 | `test_plugins_security.py::test_network_disabled_in_test_suite`<br>`test_plugins_security.py::test_core_does_not_import_network_modules` | — |
-| SRS-NFR-SEC-06 | — | CI: Dockerfile `USER 10001`; крок `docker run … id -u` ≠ 0; Trivy (image) |
+| SRS-NFR-SEC-06 | — | CI: Dockerfile `USER 10001`; крок `docker run … id -u` ≠ 0 (ci.yml); Trivy image (security.yml) |
 | SRS-NFR-SEC-07 | — | CI: `cyclonedx-py environment` формує sbom.cdx.json (артефакт конвеєра) |
 | SRS-NFR-REL-01 | `test_repository.py::test_integrity_after_sigkill_during_writes` | — |
 | SRS-NFR-REL-02 | `test_engine.py::test_worker_crash_fails_run_within_five_seconds` | — |
 | SRS-NFR-ROB-01 | `test_rpc.py::test_fuzz_no_unhandled_exceptions` | — |
 | SRS-NFR-DATA-01 | `test_repository.py::test_migration_v1_to_v2_preserves_fixture` | — |
-| SRS-NFR-QUAL-01 | — | CI: `pytest --cov` з порогом `--cov-fail-under=80` (домен ≥ 85 % — звіт покриття) |
-| SRS-NFR-QUAL-02 | — | CI: `ruff check` (C901 ≤ 12), `mypy --strict` для mcunc.domain, `lint-imports` |
-| SRS-NFR-QUAL-03 | — | Не автоматизовано: SonarQube потребує сервера; заміна — ruff, mypy, bandit, import-linter у CI |
+| SRS-NFR-QUAL-01 | — | CI: `pytest --cov --cov-fail-under=80` загалом і `coverage report --include=src/mcunc/domain/* --fail-under=85` (ядро, статистика) |
+| SRS-NFR-QUAL-02 | — | CI: `radon cc` — жодної функції з CC > 10 (src, tools); `ruff check` (C901 ≤ 10); `mypy --strict` для всього пакета, крім згенерованого коду protobuf |
+| SRS-NFR-QUAL-03 | — | CI: job `sonarcloud` (security.yml, SonarQube Cloud, `sonar.qualitygate.wait=true`) — виконується після додавання секрету SONAR_TOKEN; до того — ruff, mypy, radon, bandit, import-linter |
 | SRS-NFR-QUAL-04 | — | CI: цей скрипт `tools/check_traceability.py` |
 | SRS-NFR-EXT-01 | `test_plugins_security.py::test_example_plugin_model_runs_in_worker_processes` | — |
 | SRS-NFR-PORT-01 | — | CI matrix: ubuntu-24.04 і windows-2025 (`ci.yml`, job tests) |

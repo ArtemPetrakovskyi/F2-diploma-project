@@ -28,9 +28,13 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements-dev.lock
           python -m pip install --no-deps -e .
-      - name: ruff (style, complexity C901 <= 12, security rules)
-        run: ruff check src tests tools examples
-      - name: mypy --strict (mcunc.domain)
+      - name: ruff (style, complexity C901 <= 10, security rules)
+        run: ruff check src tests tools examples packaging
+      - name: Radon cyclomatic complexity <= 10 (SRS-NFR-QUAL-02)
+        run: |
+          radon cc -s -n C src/mcunc tools --exclude "src/mcunc/v1/*" | tee radon.txt
+          test ! -s radon.txt
+      - name: mypy --strict (whole package except generated protobuf code)
         run: mypy
       - name: import-linter (hexagonal layers)
         run: lint-imports
@@ -70,8 +74,11 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements-dev.lock
           python -m pip install --no-deps -e .
-      - name: pytest (coverage >= 80 %)
+      - name: pytest (coverage >= 80 % overall)
         run: python -m pytest --cov --cov-report=term --cov-fail-under=80 -p no:cacheprovider
+      - name: Coverage of domain (core, statistics) >= 85 % (SRS-NFR-QUAL-01)
+        if: runner.os == 'Linux'
+        run: python -m coverage report --include="src/mcunc/domain/*" --fail-under=85
 
   docker:
     name: Docker image, SBOM, smoke run
@@ -128,9 +135,18 @@ jobs:
         run: |
           $env:MCUNC_HOME = Join-Path $env:RUNNER_TEMP "mcunc-gui"
           $env:QT_QPA_PLATFORM = "offscreen"
+          Get-ChildItem dist\MCUncertainty\_internal\PySide6\plugins\platforms | Select-Object -ExpandProperty Name
           $report = Join-Path $env:RUNNER_TEMP "smoke.json"
-          $p = Start-Process -FilePath dist\MCUncertainty\MCUncertainty.exe -ArgumentList "--smoke-test", $report -Wait -PassThru
-          Get-Content $report
+          $p = Start-Process -FilePath dist\MCUncertainty\MCUncertainty.exe -ArgumentList "--smoke-test", $report -PassThru
+          $exited = $p.WaitForExit(240000)
+          if (Test-Path $report) { Get-Content $report } else { Write-Output "no report" }
+          $log = Join-Path $env:MCUNC_HOME "logs\mcunc.jsonl"
+          if (Test-Path $log) { Get-Content $log -Tail 40 }
+          if (-not $exited) {
+            Get-Process | Where-Object { $_.Path -like "*MCUncertainty*" } | Stop-Process -Force
+            Write-Error "GUI smoke test did not finish in 240 s"
+            exit 1
+          }
           exit $p.ExitCode
       - name: Package
         shell: pwsh
