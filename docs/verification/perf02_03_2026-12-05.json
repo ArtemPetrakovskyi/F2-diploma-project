@@ -1,0 +1,40 @@
+{
+  "environment": {
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+    "cpu_logical": 2,
+    "cpu_physical": 2,
+    "ram_gib": 7.8
+  },
+  "perf02": {
+    "requirement": "SRS-NFR-PERF-02",
+    "n": 200000,
+    "chunk_size": 10000,
+    "repeats": 5,
+    "t_p1_s": [
+      11.8,
+      12.08,
+      11.57,
+      12.26,
+      11.67
+    ],
+    "t_p2_s": [
+      6.41,
+      6.39,
+      6.3,
+      6.81,
+      6.58
+    ],
+    "median_p1_s": 11.8,
+    "median_p2_s": 6.41,
+    "speedup": 1.841,
+    "target": 1.8
+  },
+  "perf03": {
+    "requirement": "SRS-NFR-PERF-03",
+    "evaluations": 327680,
+    "workers": 2,
+    "time_s": 10.02,
+    "target_s": 60.0
+  }
+}

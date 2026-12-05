@@ -1,0 +1,41 @@
+# Вимоги, що перевіряються інспекцією або окремим кроком конвеєра, а не тестом pytest
+# (SRS-NFR-QUAL-04). Скрипт tools/check_traceability.py поєднує цей файл із маркерами тестів.
+
+[inspection."SRS-NFR-PERF-01"]
+method = "Бенчмарк `tools/bench_perf.py --perf01` (nightly, VER-13); результат — docs/verification/nfr_report.md"
+
+[inspection."SRS-NFR-PERF-02"]
+method = "Бенчмарк `tools/bench_perf.py --perf02`: прискорення P = 2 відносно P = 1 за того самого K"
+
+[inspection."SRS-NFR-PERF-03"]
+method = "Бенчмарк `tools/bench_perf.py --perf03`: індекси Соболя, d = 8, n = 2^15"
+
+[inspection."SRS-NFR-RES-01"]
+method = "Бенчмарк `tools/bench_perf.py --perf01`: піковий сумарний RSS дерева процесів (psutil)"
+
+[inspection."SRS-NFR-SEC-02"]
+method = "CI: `pip-audit` за lock-файлом `requirements.lock` з хешами (ci.yml); Trivy fs і image, 0 CRITICAL (security.yml); Dependabot щотижня"
+
+[inspection."SRS-NFR-SEC-06"]
+method = "CI: Dockerfile `USER 10001`; крок `docker run … id -u` ≠ 0 (ci.yml); Trivy image (security.yml)"
+
+[inspection."SRS-NFR-SEC-07"]
+method = "CI: `cyclonedx-py environment` формує sbom.cdx.json (артефакт конвеєра)"
+
+[inspection."SRS-NFR-QUAL-01"]
+method = "CI: `pytest --cov --cov-fail-under=80` загалом і `coverage report --include=src/mcunc/domain/* --fail-under=85` (ядро, статистика)"
+
+[inspection."SRS-NFR-QUAL-02"]
+method = "CI: `radon cc` — жодної функції з CC > 10 (src, tools); `ruff check` (C901 ≤ 10); `mypy --strict` для всього пакета, крім згенерованого коду protobuf"
+
+[inspection."SRS-NFR-QUAL-03"]
+method = "CI: job `sonarcloud` (security.yml, SonarQube Cloud, `sonar.qualitygate.wait=true`) — виконується після додавання секрету SONAR_TOKEN; до того — ruff, mypy, radon, bandit, import-linter"
+
+[inspection."SRS-NFR-QUAL-04"]
+method = "CI: цей скрипт `tools/check_traceability.py`"
+
+[inspection."SRS-NFR-PORT-01"]
+method = "CI matrix: ubuntu-24.04 і windows-2025 (`ci.yml`, job tests)"
+
+[inspection."SRS-NFR-DEPL-01"]
+method = "CI: `timeout-minutes: 10` для job tests; повні бенчмарки — у nightly.yml"

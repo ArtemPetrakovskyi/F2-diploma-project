@@ -1,0 +1,17 @@
+# Щотижневі оновлення залежностей (2_design.md, 2.4.2, OWASP A06). Lock-файли з хешами
+# перегенеровуються командою з README після злиття PR Dependabot.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependencies, ci]

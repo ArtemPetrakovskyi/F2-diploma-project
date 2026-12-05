@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>Звіт запуску {{ run.uuid }}</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:2rem auto;max-width:980px;color:#1f2933}
+h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:2rem;border-bottom:1px solid #d9e2ec}
+table{border-collapse:collapse;width:100%;font-size:.9rem;margin:.5rem 0}
+th,td{border:1px solid #d9e2ec;padding:.3rem .5rem;text-align:right}th:first-child,td:first-child{text-align:left}
+th{background:#f0f4f8}.meta td{text-align:left}figure{margin:1rem 0}figcaption{font-size:.85rem;color:#52606d}
+</style></head><body>
+<h1>{{ experiment.config.title }}</h1>
+<table class="meta">
+<tr><td>Експеримент</td><td>{{ experiment.name }}</td></tr>
+<tr><td>Запуск</td><td>{{ run.name }}</td></tr>
+<tr><td>Модель</td><td>{{ experiment.config.model_code }} {{ experiment.config.model_version }}</td></tr>
+<tr><td>Тип запуску</td><td>{{ run.config.kind.name }}</td></tr>
+<tr><td>Кореневий seed</td><td>{{ run.config.root_seed }}</td></tr>
+<tr><td>N (виконано / невдалих)</td><td>{{ run.n_completed }} / {{ run.n_failed }}</td></tr>
+<tr><td>K, P</td><td>{{ run.config.chunk_size }}, {{ run.config.workers }}</td></tr>
+<tr><td>Середовище</td><td>mcunc {{ run.environment.engine_version }}, Python {{ run.environment.python_version }},
+NumPy {{ run.environment.numpy_version }}, SciPy {{ run.environment.scipy_version }}, {{ run.environment.platform }}</td></tr>
+<tr><td>Створено звіт</td><td>{{ generated_at }}</td></tr>
+</table>
+{% if stats %}<h2>Статистики вихідних величин</h2>
+<table><tr><th>Величина</th><th>n</th><th>Середнє</th><th>Медіана</th><th>σ</th><th>SE</th><th>Асиметрія</th><th>Ексцес</th></tr>
+{% for r in stats %}<tr><td>{{ r.label }}</td><td>{{ r.n }}</td><td>{{ r.mean }}</td><td>{{ r.median }}</td><td>{{ r.std }}</td>
+<td>{{ r.se }}</td><td>{{ r.skew }}</td><td>{{ r.kurt }}</td></tr>{% endfor %}</table>{% endif %}
+{% if intervals %}<h2>Інтервали</h2>
+<table><tr><th>Величина</th><th>Тип</th><th>p</th><th>Нижня межа</th><th>Верхня межа</th></tr>
+{% for r in intervals %}<tr><td>{{ r.label }}</td><td>{{ r.kind }}</td><td>{{ r.p }}</td><td>{{ r.lo }}</td><td>{{ r.hi }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if gum %}<h2>Валідація Монте-Карло проти GUM</h2>
+<table><tr><th>Величина</th><th>f(x̂)</th><th>u_GUM</th><th>u_MC</th><th>δ</th><th>Зсув</th><th>Еталон M1</th></tr>
+{% for r in gum %}<tr><td>{{ r.label }}</td><td>{{ r.y }}</td><td>{{ r.u_gum }}</td><td>{{ r.u_mc }}</td><td>{{ r.rel }}</td>
+<td>{{ r.shift }}</td><td>{{ r.ref }}</td></tr>{% endfor %}</table>{% endif %}
+{% if sensitivity %}<h2>Чутливість</h2>
+<table><tr><th>Величина</th><th>Метод</th><th>Вхід</th><th>Значення</th><th>Інтервал</th></tr>
+{% for r in sensitivity %}<tr><td>{{ r.label }}</td><td>{{ r.method }}</td><td>{{ r.code }}</td><td>{{ r.value }}</td>
+<td>{{ r.ci }}</td></tr>{% endfor %}</table>{% endif %}
+{% if ellipses %}<h2>Еліпси розсіювання точки падіння</h2>
+<table><tr><th>p</th><th>Центр x</th><th>Центр z</th><th>Велика піввісь</th><th>Мала піввісь</th><th>Кут, рад</th></tr>
+{% for e in ellipses %}<tr><td>{{ e[0] }}</td><td>{{ e[1] }}</td><td>{{ e[2] }}</td><td>{{ e[3] }}</td><td>{{ e[4] }}</td>
+<td>{{ e[5] }}</td></tr>{% endfor %}</table>{% endif %}
+{% if histograms %}<h2>Гістограми</h2>{% for h in histograms %}<figure>{{ h.svg }}<figcaption>{{ h.label }}</figcaption></figure>
+{% endfor %}{% endif %}
+</body></html>
