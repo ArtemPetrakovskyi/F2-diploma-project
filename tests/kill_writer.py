@@ -28,11 +28,13 @@ from mcunc.domain.types import (
 def main(path: str) -> None:
     repo = SqliteExperimentRepository(path)
     repo.register_models([("m2_drag", "1.0.0", None)])
+    repo.recover_orphan_runs()  # як під час старту ядра: запуск, перерваний попереднім SIGKILL, → FAILED (EF-02E)
     env = Environment("0.1.0", "3.13.0", "2.5.0", "1.18.0", "test")
     config = ExperimentConfig("kill", "m2_drag", "1.0.0", SimulationSettings(IntegratorSettings("RK4", 0.05)),
                               (InputSpec(0, "v0", "m/s", None, DistributionSpec("NORMAL", (("MEAN", 1.0),
                                                                                           ("STD", 1.0)))),))
     rng = np.random.default_rng()
+    print("READY", flush=True)
     while True:
         exp = repo.create_experiment(str(uuid.uuid4()), config, None)
         run_id = str(uuid.uuid4())

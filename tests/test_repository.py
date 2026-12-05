@@ -215,14 +215,21 @@ def test_integrity_after_sigkill_during_writes(tmp_path: Path) -> None:
     path = tmp_path / "kill.db"
     writer = ROOT / "tests" / "kill_writer.py"
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+    committed = []
     for i in range(iterations):
-        proc = subprocess.Popen([sys.executable, str(writer), str(path)], env=env)
-        time.sleep(0.6 + 0.05 * (i % 7))
+        proc = subprocess.Popen([sys.executable, str(writer), str(path)], env=env, stdout=subprocess.PIPE)
+        assert proc.stdout is not None and proc.stdout.readline().strip() == b"READY"  # записувач у циклі запису
+        time.sleep(0.15 + 0.05 * (i % 7))
         proc.send_signal(signal.SIGKILL)
         proc.wait()
+        proc.stdout.close()
         db = sqlite3.connect(path)
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        committed.append(db.execute("SELECT count(*) FROM simulation_run WHERE status = 'SUCCEEDED'").fetchone()[0])
         db.close()
+    # SIGKILL справді переривав запис: кожна ітерація додавала завершені транзакції
+    assert all(b > a for a, b in zip([0, *committed], committed, strict=False)), committed
+    print(f"REL-01: {iterations} SIGKILL, integrity_check ok; committed runs {committed[-1]}")
 
 
 def test_orphan_runs_recovered_on_start(make_engine, tmp_path: Path) -> None:
