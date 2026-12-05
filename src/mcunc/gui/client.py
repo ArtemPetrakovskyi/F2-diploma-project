@@ -57,7 +57,10 @@ def engine_command(mode: str, profile: str, plugins_dir: str | None) -> tuple[st
         if cli.exists():
             return str(cli), [*args, "serve"]
         return sys.executable, ["--engine", *args, "serve"]
-    return sys.executable, ["-m", "mcunc", *args, "serve"]
+    exe = Path(sys.executable)
+    if sys.platform == "win32" and exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+        exe = exe.with_name("python.exe")  # той самий підхід для run_gui.bat (pythonw): ядро — консольний процес
+    return str(exe), ["-m", "mcunc", *args, "serve"]
 
 
 class EngineClient(QObject):

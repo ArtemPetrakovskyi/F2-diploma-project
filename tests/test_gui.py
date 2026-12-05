@@ -218,3 +218,18 @@ def test_engine_crash_is_restarted(qtbot: Any, window: MainWindow) -> None:
     wait(qtbot, window, lambda: not window.run_page.start_btn.isEnabled(), 10_000)  # заблоковано до GetEngineInfo
     wait(qtbot, window, lambda: window.ctx.info, 60_000)
     assert window.client.running and window.run_page.start_btn.isEnabled()
+
+
+def test_engine_command_uses_console_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Зібраний GUI запускає ядро консольним mcunc(.exe) з того самого каталогу, а не собою (--engine)."""
+    from mcunc.gui.client import engine_command
+
+    gui_exe = tmp_path / ("MCUncertainty.exe" if os.name == "nt" else "MCUncertainty")
+    cli_exe = tmp_path / ("mcunc.exe" if os.name == "nt" else "mcunc")
+    gui_exe.write_bytes(b"")
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(gui_exe))
+    assert engine_command("guest", "default", None)[1][0] == "--engine"  # без mcunc(.exe) — запасний шлях
+    cli_exe.write_bytes(b"")
+    program, args = engine_command("user", "p1", None)
+    assert program == str(cli_exe) and args == ["--access-mode", "user", "--profile", "p1", "serve"]
