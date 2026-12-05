@@ -89,6 +89,7 @@ max-complexity = 10
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "C90", "B017"]
 "tools/*" = ["S603", "S607"]
+"packaging/*" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.12"

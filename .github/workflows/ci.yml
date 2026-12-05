@@ -130,24 +130,9 @@ jobs:
           $env:MCUNC_HOME = Join-Path $env:RUNNER_TEMP "mcunc-cli"
           dist\MCUncertainty\mcunc.exe --access-mode guest run --experiment examples\m2_reference.json --n-max 20000 --workers 2 --quiet
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Smoke test GUI (engine subprocess, Monte Carlo run, results page)
-        shell: pwsh
-        run: |
-          $env:MCUNC_HOME = Join-Path $env:RUNNER_TEMP "mcunc-gui"
-          $env:QT_QPA_PLATFORM = "offscreen"
-          Get-ChildItem dist\MCUncertainty\_internal\PySide6\plugins\platforms | Select-Object -ExpandProperty Name
-          $report = Join-Path $env:RUNNER_TEMP "smoke.json"
-          $p = Start-Process -FilePath dist\MCUncertainty\MCUncertainty.exe -ArgumentList "--smoke-test", $report -PassThru
-          $exited = $p.WaitForExit(240000)
-          if (Test-Path $report) { Get-Content $report } else { Write-Output "no report" }
-          $log = Join-Path $env:MCUNC_HOME "logs\mcunc.jsonl"
-          if (Test-Path $log) { Get-Content $log -Tail 40 }
-          if (-not $exited) {
-            Get-Process | Where-Object { $_.Path -like "*MCUncertainty*" } | Stop-Process -Force
-            Write-Error "GUI smoke test did not finish in 240 s"
-            exit 1
-          }
-          exit $p.ExitCode
+      - name: Smoke test GUI executable (engine role, Monte Carlo run, results page)
+        timeout-minutes: 8
+        run: python packaging/smoke_test.py dist/MCUncertainty
       - name: Package
         shell: pwsh
         run: |

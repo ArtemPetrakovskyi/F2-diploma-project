@@ -39,6 +39,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return cli_main(args[1:])
 
+    smoke = args[args.index("--smoke-test") + 1] if "--smoke-test" in args[:-1] else ""
+    if smoke:  # перший запис ще до імпорту Qt: якщо звіту немає взагалі, процес не стартував
+        from pathlib import Path
+
+        Path(smoke).write_text('{"ok": false, "stages": [{"stage": "process started"}]}', encoding="utf-8")
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
@@ -50,7 +55,6 @@ def main(argv: list[str] | None = None) -> int:
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
     app.setApplicationName("MC Uncertainty")
     app.setOrganizationName("mcunc")
-    smoke = args[args.index("--smoke-test") + 1] if "--smoke-test" in args[:-1] else ""
     settings = None if smoke else QSettings("mcunc", "gui")
     mode, profile, plugins = engine_options(args, settings)
     theme.apply(app, theme.LIGHT)  # type: ignore[arg-type]
@@ -58,8 +62,6 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(client, settings)
     window.show()
     if smoke:
-        from pathlib import Path
-
         from mcunc.gui.smoke import SmokeTest
 
         window._smoke = SmokeTest(app, window, Path(smoke))  # type: ignore[attr-defined]
