@@ -16,7 +16,7 @@
 
 ## Встановлення і запуск
 
-**Готова збірка для Windows 10/11 x64** (Python не потрібен): архів `MCUncertainty-windows-x64.zip` збирає CI (`ci.yml`, job `windows-app`, артефакт запуску). Розпакуйте й запустіть `MCUncertainty.exe`; поруч лежить консольний `mcunc.exe`.
+**Готова збірка для Windows 10/11 x64** (Python не потрібен): архів `MCUncertainty-windows-x64.zip` збирає CI (`ci.yml`, job `windows-app`): *Actions → CI → запуск для потрібного коміту → Artifacts → MCUncertainty-windows-x64* (зберігається 30 днів). Розпакуйте й запустіть `MCUncertainty.exe`; поруч лежить консольний `mcunc.exe` — він же обчислювальне ядро, яке GUI запускає без вікна консолі. Перед публікацією архіву CI перевіряє обидва виконувані файли димовими тестами.
 
 **З вихідного коду** (Python 3.13 x64, перевірено у Windows 11 і Ubuntu 24.04):
 
@@ -73,8 +73,9 @@ mcunc-gui --user
 ## Перевірка
 
 ```bash
-QT_QPA_PLATFORM=offscreen python -m pytest --cov     # 120 тестів, мережа заборонена (pytest-socket)
+QT_QPA_PLATFORM=offscreen python -m pytest --cov     # 129 тестів, мережа заборонена (pytest-socket)
 ruff check src tests tools && mypy && lint-imports && bandit -c pyproject.toml -r src
+radon cc -s -n C src/mcunc tools --exclude "src/mcunc/v1/*"   # порожній вивід: усі функції CC ≤ 10
 python tools/check_traceability.py                   # 95 з 95 вимог SRS мають перевірку
 python tools/bench_perf.py --all                     # SRS-NFR-PERF-01…03, SRS-NFR-RES-01
 ```
@@ -84,9 +85,10 @@ python tools/bench_perf.py --all                     # SRS-NFR-PERF-01…03, SRS
 ## Документація
 
 - [Пояснювальна записка: Розділи 1–2 (.docx)](docs/F2_Diploma_Sections_1-2.docx)
+- [Посібник користувача Desktop GUI](docs/user_guide.md)
 - [Розділ 2. Проєктування архітектури](docs/2_design.md)
 - [Специфікація вимог (SRS)](docs/srs.md)
 - [ADR-001](docs/adr/0001-choice-of-technology.md)
 - [Thesis Proposal](docs/proposal.md)
 
-Якість документації перевіряє `markdownlint`, коду — `ci.yml` (Ubuntu і Windows, Docker-образ без root, SBOM CycloneDX); бенчмарки NFR — `nightly.yml`.
+Якість документації перевіряє `markdownlint`, коду — `ci.yml` (статичний аналіз, тести на Ubuntu і Windows, Docker-образ без root, SBOM CycloneDX, збірка й димові тести `MCUncertainty.exe`); безпеку — `security.yml` (Trivy fs і image, gitleaks, SonarQube Cloud за наявності `SONAR_TOKEN`) і Dependabot; бенчмарки NFR — `nightly.yml`.

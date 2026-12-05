@@ -2,7 +2,7 @@
 
 Згенеровано скриптом `tools/check_traceability.py` (SRS-NFR-QUAL-04).
 
-Вимог: 95; мають автоматизований тест: 82; мають перевірку (тест або інспекцію): 95 (100 %)
+Вимог: 95; мають автоматизований тест: 83; мають перевірку (тест або інспекцію): 95 (100 %)
 
 | Вимога | Автоматизовані тести | Інспекція / конвеєр |
 | --- | --- | --- |
@@ -98,6 +98,6 @@
 | SRS-NFR-QUAL-03 | — | CI: job `sonarcloud` (security.yml, SonarQube Cloud, `sonar.qualitygate.wait=true`) — виконується після додавання секрету SONAR_TOKEN; до того — ruff, mypy, radon, bandit, import-linter |
 | SRS-NFR-QUAL-04 | — | CI: цей скрипт `tools/check_traceability.py` |
 | SRS-NFR-EXT-01 | `test_plugins_security.py::test_example_plugin_model_runs_in_worker_processes` | — |
-| SRS-NFR-PORT-01 | — | CI matrix: ubuntu-24.04 і windows-2025 (`ci.yml`, job tests) |
+| SRS-NFR-PORT-01 | `test_cli_reports.py::test_cli_output_is_utf8_with_legacy_pipe_encoding` | CI matrix: ubuntu-24.04 і windows-2025 (`ci.yml`, job tests) |
 | SRS-NFR-DEPL-01 | — | CI: `timeout-minutes: 10` для job tests; повні бенчмарки — у nightly.yml |
 | SRS-NFR-OBS-01 | `test_cli_reports.py::test_json_lines_log_fields` | — |
